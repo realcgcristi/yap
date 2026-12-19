@@ -1,0 +1,68 @@
+# Maintainer: realcgcristi <106450330+realcgcristi@users.noreply.github.com>
+pkgbase=yap-typing
+pkgname=('yap-typing' 'yap-typing-qt')
+pkgver=0.4.0
+pkgrel=1
+pkgdesc='Play a sound for every key you press'
+arch=('x86_64')
+url='https://github.com/realcgcristi/yap'
+license=('MIT')
+makedepends=('qt6-base')
+depends=('python' 'libpipewire' 'libsndfile' 'libpulse' 'pipewire')
+optdepends=('ffmpeg: import mp3, ogg and flac packs'
+            'python-dbus: different sounds per app'
+            'python-gobject: different sounds per app'
+            'qt6-tools: yap app asks kwin over qdbus6'
+            'linux-api-headers: yap bind and key names'
+            'qt6-wayland: yap-ui on a wayland session')
+source=("yap-$pkgver.tar.gz::$url/releases/download/v$pkgver/yap-$pkgver.tar.gz")
+sha256sums=('5ca04ac3bd90b55a7a2feca9daa4e7bcc42ddf294bcdd3522cdb65addbc19916')
+
+build() {
+  cd "$srcdir/yap-$pkgver"
+  cc $CPPFLAGS $CFLAGS -Wall -Wextra typing.c -o typing $(pkg-config --cflags --libs libpipewire-0.3 sndfile) -lm $LDFLAGS
+  make -C ui
+}
+
+check() {
+  cd "$srcdir/yap-$pkgver"
+  python3 tools/check.py
+  python3 -m unittest discover -s tests
+}
+
+package_yap-typing() {
+  install=yap-typing.install
+  conflicts=('yap')
+  cd "$srcdir/yap-$pkgver"
+  install -Dm755 typing "$pkgdir/usr/lib/yap/typing"
+  install -Dm755 yap "$pkgdir/usr/bin/yap"
+  install -Dm644 completions/_yap "$pkgdir/usr/share/zsh/site-functions/_yap"
+  install -Dm644 completions/yap.bash "$pkgdir/usr/share/bash-completion/completions/yap"
+  install -Dm644 completions/yap.fish "$pkgdir/usr/share/fish/vendor_completions.d/yap.fish"
+  install -Dm644 systemd/typing-sounds.service "$pkgdir/usr/lib/systemd/user/typing-sounds.service"
+  sed -i 's|%h/.local/bin/yap|/usr/bin/yap|' "$pkgdir/usr/lib/systemd/user/typing-sounds.service"
+  grep -q '^ExecStart=/usr/bin/yap --play$' "$pkgdir/usr/lib/systemd/user/typing-sounds.service" || return 1
+  install -Dm644 udev/60-yap-typing.rules "$pkgdir/usr/share/yap/60-yap-typing.rules"
+  install -Dm644 pack.schema.json "$pkgdir/usr/share/yap/pack.schema.json"
+  install -Dm755 tools/packcheck.py "$pkgdir/usr/share/yap/packcheck.py"
+  install -Dm644 PACKS.md "$pkgdir/usr/share/doc/$pkgname/PACKS.md"
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+  install -d "$pkgdir/usr/share/yap"
+  cp -a voices "$pkgdir/usr/share/yap/voices"
+}
+
+package_yap-typing-qt() {
+  pkgdesc='Qt picker and plasma widget for yap'
+  depends=('yap-typing' 'qt6-base')
+  optdepends=('plasma-desktop: the plasma widget'
+              'plasma5support: the plasma widget reads yap through it')
+  cd "$srcdir/yap-$pkgver"
+  make -C ui install DESTDIR="$pkgdir" PREFIX=/usr
+  install -Dm644 ui/yap.desktop "$pkgdir/usr/share/applications/yap.desktop"
+  if [ -d plasmoid ]; then
+    install -d "$pkgdir/usr/share/plasma/plasmoids/org.yap.quick"
+    cp -a plasmoid/. "$pkgdir/usr/share/plasma/plasmoids/org.yap.quick/"
+    rm -f "$pkgdir/usr/share/plasma/plasmoids/org.yap.quick/README.md"
+  fi
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}

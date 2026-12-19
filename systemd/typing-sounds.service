@@ -1,0 +1,35 @@
+[Unit]
+Description=Yap typing sounds
+After=pipewire.service
+
+[Service]
+ExecStart=%h/.local/bin/yap --play
+Environment=YAP_HOME=%h/.local/share/typing-sounds
+Restart=on-failure
+RestartSec=1
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateNetwork=yes
+PrivateDevices=no
+ProtectSystem=strict
+ProtectHome=read-only
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ReadWritePaths=%h/.local/share/typing-sounds
+MemoryMax=256M
+DeviceAllow=char-input r
+RestrictAddressFamilies=AF_UNIX
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+CapabilityBoundingSet=
+AmbientCapabilities=
+UMask=0077
+
+[Install]
+WantedBy=default.target

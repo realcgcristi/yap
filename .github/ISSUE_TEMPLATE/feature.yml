@@ -1,0 +1,27 @@
+name: idea
+description: something yap should do, or do differently
+labels: [enhancement]
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: the idea
+      description: what it would do, two lines if you can
+      placeholder: a flag that plays a sound when i plug a keyboard in
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: why it matters
+      description: what you do today without it, and why that is annoying
+      placeholder: i unplug on the couch and never know which board got picked
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: alternatives you considered
+      description: other tools, workarounds, or the smaller version of the idea
+    validations:
+      required: false

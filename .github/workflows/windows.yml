@@ -1,0 +1,47 @@
+name: windows
+
+on:
+  push:
+    branches: [main, win-ci]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: false
+          install: mingw-w64-ucrt-x86_64-gcc
+
+      - name: build
+        run: |
+          gcc -O2 -mwindows -Wall -Wextra -Werror -o yap.exe win/yap.c -lole32 -luuid -lshell32 -lcomctl32 -lgdi32
+          if [ -f win/yap.rc ]; then
+            windres win/yap.rc -O coff -o yap.res
+            gcc -O2 -mwindows -Wall -Wextra -Werror -o yap.exe win/yap.c yap.res -lole32 -luuid -lshell32 -lcomctl32 -lgdi32
+          fi
+          ./yap.exe version
+
+      - name: packs
+        run: |
+          ./yap.exe version
+          ./yap.exe list | tail -1
+          test "$(./yap.exe list | tail -1)" = "224 packs"
+
+      - name: selftest
+        run: ./yap.exe selftest
+
+      - name: doctor reports what it can
+        run: ./yap.exe doctor || true
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: yap-windows
+          path: yap.exe

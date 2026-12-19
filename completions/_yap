@@ -1,0 +1,22 @@
+#compdef yap
+emulate -L zsh
+
+local -a before candidates
+
+before=("${(@)words[2,CURRENT-1]}")
+
+if (( CURRENT == 3 )) && [[ $words[2] == (import|update) ]]; then
+    _files -/
+    return
+fi
+
+if (( CURRENT >= 4 )) && [[ $words[2] == pack && $words[3] == (check|install) ]]; then
+    _files
+    return
+fi
+
+candidates=(${(f)"$(command yap --complete "${before[@]}" 2>/dev/null)"})
+
+if (( $#candidates )); then
+    compadd -- "${candidates[@]}"
+fi

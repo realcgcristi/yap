@@ -1,0 +1,18 @@
+{
+    "KPackageStructure": "Plasma/Applet",
+    "KPlugin": {
+        "Authors": [
+            {
+                "Name": "yap"
+            }
+        ],
+        "Category": "Application",
+        "Description": "preview and switch yap typing sound packs from the desktop or panel",
+        "Icon": "preferences-desktop-keyboard",
+        "Id": "org.yap.quick",
+        "License": "MIT",
+        "Name": "yap",
+        "Version": "0.4.0"
+    },
+    "X-Plasma-API-Minimum-Version": "6.0"
+}

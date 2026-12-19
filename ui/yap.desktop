@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=yap
+Comment=Play a sound for every key you press
+Exec=yap-ui
+Icon=audio-speakers
+Terminal=false
+Categories=AudioVideo;Audio;
+Keywords=sound;keyboard;typing;

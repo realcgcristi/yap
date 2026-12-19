@@ -1,0 +1,8 @@
+{
+  "name": "example-clicks",
+  "title": "Example Clicks",
+  "author": "yap",
+  "license": "CC0-1.0",
+  "description": "three short synthetic clicks at 640, 960 and 1440 hz, generated with python, a starting point for the registry",
+  "version": "1.0.0"
+}

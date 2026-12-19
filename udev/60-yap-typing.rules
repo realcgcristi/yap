@@ -1,0 +1,2 @@
+# optional: lets the active session read keyboards without joining the input group
+ACTION=="add", SUBSYSTEM=="input", KERNEL=="event*", ENV{ID_INPUT_KEYBOARD}=="1", TAG+="uaccess"
