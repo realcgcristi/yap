@@ -179,7 +179,7 @@ sharing outside the repo is the same idea: `yap pack export my-board`, then `pyt
 - a name that is not lowercase letters, digits and hyphens, or is longer than 60 characters. matching the folder name is checked for the shipped packs and by review for the registry
 - a license that is not one of the ids above, a version that is not semver, a gain outside 0.1 to 2.0
 - no clips, more than 256 clips, gaps in the numbering, mixed names, extra files, subfolders, symlinks
-- a clip that is stereo, 8 or 24 bit, not 22050 hz, under 110 frames, over 2 seconds, truncated or silent
+- a clip that is stereo, 8 or 24 bit, not 22050 hz, under 110 frames, over 16384 frames, truncated or silent
 - a pack over 120 seconds of audio
 - archives with absolute paths, `..` traversal, symlinks, hard links, more than 512 members or over 16 MB
 
