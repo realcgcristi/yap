@@ -1,0 +1,85 @@
+name: bug
+description: yap is silent, loud, crashing, or doing something weird
+title: "[bug] "
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        run `yap doctor` before you file this. it prints ok or FAIL for the things that usually break, and the output goes in the box below.
+  - type: textarea
+    id: happened
+    attributes:
+      label: what happened
+      description: what yap did, and what you were doing when it did it
+      placeholder: picked red-abs, typed a line, no sound at all
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: what you expected
+      placeholder: one click per key press
+    validations:
+      required: true
+  - type: textarea
+    id: system
+    attributes:
+      label: distro and kernel
+      description: your distro, and the output of `uname -r`
+      placeholder: arch, 6.12.4-arch1-1
+    validations:
+      required: true
+  - type: input
+    id: desktop
+    attributes:
+      label: desktop
+      description: which one, and the version if you know it
+      placeholder: plasma 6.2, gnome 47, hyprland
+    validations:
+      required: true
+  - type: dropdown
+    id: session
+    attributes:
+      label: session type
+      options:
+        - wayland
+        - x11
+        - not sure
+    validations:
+      required: true
+  - type: input
+    id: pack
+    attributes:
+      label: which pack
+      description: skip this if it breaks on every pack
+      placeholder: red-abs
+    validations:
+      required: false
+  - type: textarea
+    id: doctor
+    attributes:
+      label: yap doctor output
+      description: paste all of it, the ok lines matter too
+      render: shell
+      placeholder: |
+        ok    device  /dev/input/by-path/platform-i8042-serio-0-event-kbd
+        ok    engine  /usr/lib/yap/typing
+        ok    ffmpeg  imports and recording
+        ok    headers  key bindings
+        ok    pipewire  audio graph
+        ok    packs  224 of 224
+        ok    service  active, enabled
+    validations:
+      required: true
+  - type: dropdown
+    id: default
+    attributes:
+      label: does it also happen with the default pack
+      description: the default pack is `red`, the one you get on a fresh install
+      options:
+        - 'yes'
+        - 'no'
+        - did not try
+    validations:
+      required: true

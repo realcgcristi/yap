@@ -1,0 +1,30 @@
+name: feedback
+description: tell me how it feels, no formality needed
+labels: [feedback]
+body:
+  - type: textarea
+    id: like
+    attributes:
+      label: what you like
+      placeholder: the spacebar sound is the whole reason i keep it on
+    validations:
+      required: true
+  - type: textarea
+    id: annoys
+    attributes:
+      label: what annoys you
+      description: small things count, this is the list i read
+      placeholder: it is too quiet next to music, i want a lazy way to duck it
+    validations:
+      required: false
+  - type: dropdown
+    id: keep
+    attributes:
+      label: would you keep it installed
+      options:
+        - 'yes'
+        - 'yes, with fixes'
+        - 'no'
+        - not sure yet
+    validations:
+      required: true

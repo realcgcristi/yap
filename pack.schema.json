@@ -1,0 +1,114 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://github.com/realcgcristi/yap/pack.schema.json",
+  "title": "yap pack manifest",
+  "description": "the pack.json inside a yap sound pack. see PACKS.md",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "name",
+    "title",
+    "author",
+    "license",
+    "description",
+    "version"
+  ],
+  "properties": {
+    "name": {
+      "type": "string",
+      "description": "pack id, identical to the folder name under packages/ or ~/.local/share/typing-sounds/",
+      "pattern": "^[a-z0-9][a-z0-9-]{0,59}$"
+    },
+    "title": {
+      "type": "string",
+      "description": "what the picker shows",
+      "minLength": 1,
+      "maxLength": 80
+    },
+    "author": {
+      "type": "string",
+      "description": "name or handle to credit",
+      "minLength": 1,
+      "maxLength": 80
+    },
+    "license": {
+      "type": "string",
+      "description": "spdx license id covering the audio in this pack, see the list in PACKS.md",
+      "enum": [
+        "0BSD",
+        "AGPL-3.0-only",
+        "AGPL-3.0-or-later",
+        "Apache-2.0",
+        "Artistic-2.0",
+        "BSD-2-Clause",
+        "BSD-3-Clause",
+        "BSD-4-Clause",
+        "C-UDA-1.0",
+        "CC-BY-1.0",
+        "CC-BY-2.0",
+        "CC-BY-2.5",
+        "CC-BY-3.0",
+        "CC-BY-4.0",
+        "CC-BY-NC-4.0",
+        "CC-BY-NC-ND-4.0",
+        "CC-BY-NC-SA-4.0",
+        "CC-BY-ND-4.0",
+        "CC-BY-SA-1.0",
+        "CC-BY-SA-2.0",
+        "CC-BY-SA-2.5",
+        "CC-BY-SA-3.0",
+        "CC-BY-SA-4.0",
+        "CC-PDDC",
+        "CC0-1.0",
+        "CDLA-Permissive-2.0",
+        "EPL-2.0",
+        "GPL-2.0-only",
+        "GPL-2.0-or-later",
+        "GPL-3.0-only",
+        "GPL-3.0-or-later",
+        "ISC",
+        "LGPL-2.1-only",
+        "LGPL-2.1-or-later",
+        "LGPL-3.0-only",
+        "LGPL-3.0-or-later",
+        "MIT",
+        "MIT-0",
+        "MPL-2.0",
+        "ODC-By-1.0",
+        "ODbL-1.0",
+        "PDDL-1.0",
+        "Unlicense",
+        "WTFPL",
+        "Zlib"
+      ]
+    },
+    "description": {
+      "type": "string",
+      "description": "one line about the sound and the board or source it came from",
+      "minLength": 1,
+      "maxLength": 200
+    },
+    "version": {
+      "type": "string",
+      "description": "semver, bump it whenever the clips change",
+      "pattern": "^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)(?:-((?:0|[1-9]\\d*|\\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\\.(?:0|[1-9]\\d*|\\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?(?:\\+([0-9a-zA-Z-]+(?:\\.[0-9a-zA-Z-]+)*))?$"
+    },
+    "gain": {
+      "type": "number",
+      "description": "multiplier on top of the pack and master volume, 1 keeps the engine level",
+      "minimum": 0.1,
+      "maximum": 2.0,
+      "default": 1
+    },
+    "keyed": {
+      "type": "boolean",
+      "description": "clip chosen by the key pressed instead of a random draw from the bag, needs 26 or 29 clips",
+      "default": false
+    },
+    "homepage": {
+      "type": "string",
+      "description": "where the pack lives, optional",
+      "pattern": "^https?://"
+    }
+  }
+}

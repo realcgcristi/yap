@@ -1,0 +1,33 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    container: archlinux:latest
+    steps:
+      - name: packages
+        run: pacman -Syu --noconfirm --needed base-devel pipewire libsndfile python libxkbcommon qt6-base
+      - uses: actions/checkout@v4
+      - name: engine
+        run: cc -O2 -Wall -Wextra -Werror typing.c -o /tmp/typing $(pkg-config --cflags --libs libpipewire-0.3 sndfile) -lm
+      - name: frontend
+        run: make -C ui
+      - name: cli
+        run: python3 -m py_compile yap
+      - name: tools
+        run: python3 -m py_compile tools/check.py tools/packcheck.py tools/version.py
+      - name: versions
+        run: python3 tools/version.py
+      - name: voices
+        run: python3 tools/check.py
+      - name: packs
+        run: python3 tools/packcheck.py voices/*
+      - name: registry
+        run: python3 tools/packcheck.py --strict packages/*/
+      - name: tests
+        run: python3 -m unittest discover -s tests -v

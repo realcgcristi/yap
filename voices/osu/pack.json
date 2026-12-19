@@ -1,0 +1,8 @@
+{
+  "name": "osu",
+  "title": "Osu",
+  "author": "realcgcristi",
+  "license": "MIT",
+  "description": "osu, one clip per key press",
+  "version": "1.0.0"
+}

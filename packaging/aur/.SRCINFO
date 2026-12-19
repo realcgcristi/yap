@@ -1,0 +1,32 @@
+pkgbase = yap-typing
+	pkgdesc = Play a sound for every key you press
+	pkgver = 0.5.0
+	pkgrel = 1
+	url = https://github.com/realcgcristi/yap
+	arch = x86_64
+	license = MIT
+	makedepends = qt6-base
+	depends = python
+	depends = libpipewire
+	depends = libsndfile
+	depends = libpulse
+	depends = pipewire
+	optdepends = ffmpeg: import mp3, ogg and flac packs
+	optdepends = python-dbus: different sounds per app
+	optdepends = python-gobject: different sounds per app
+	optdepends = qt6-tools: yap app asks kwin over qdbus6
+	optdepends = linux-api-headers: yap bind and key names
+	optdepends = qt6-wayland: yap-ui on a wayland session
+	source = yap-0.5.0.tar.gz::https://github.com/realcgcristi/yap/releases/download/v0.5.0/yap-0.5.0.tar.gz
+	sha256sums = e77bc50f4db78f9d1770baa8d7806dc1e5b41abe3c49f989d1433cb84dd472c6
+
+pkgname = yap-typing
+	install = yap-typing.install
+	conflicts = yap
+
+pkgname = yap-typing-qt
+	pkgdesc = Qt picker and plasma widget for yap
+	depends = yap-typing
+	depends = qt6-base
+	optdepends = plasma-desktop: the plasma widget
+	optdepends = plasma5support: the plasma widget reads yap through it

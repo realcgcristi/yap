@@ -1,0 +1,62 @@
+name: pack
+description: send a pack, or a fix for one that is already in the repo
+title: "[pack] "
+labels: [pack]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        a pack is a folder with a `pack.json` manifest and the clips next to it.
+
+        - 22050 hz mono 16 bit wav
+        - `0.wav` to the last clip, no gaps in the numbering, 1 to 256 clips
+        - folder name is lowercase with dashes, and `name` in the manifest has to match it
+        - trim the silence off the front of every clip, the sound has to land right after the key
+
+        `animalese` is the one pack that uses `a.wav`, `b.wav` and `"keyed": true`. do not copy that unless you have a reason.
+  - type: input
+    id: name
+    attributes:
+      label: pack name
+      description: the folder name and the manifest name, lowercase with dashes
+      placeholder: gat-oil-brass
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: what keyboard or sound it is
+      description: the board, switches and plate, or whatever the sound is if it is not a keyboard
+      placeholder: gateron oil king on a brass plate in an alu case
+    validations:
+      required: true
+  - type: textarea
+    id: how
+    attributes:
+      label: how you recorded or synthesized it
+      description: mic, distance, room, gain, or the synth and the settings you used
+      placeholder: one sm58 at 15 cm, treated room, normalized to about -6 db
+    validations:
+      required: true
+  - type: input
+    id: license
+    attributes:
+      label: license of the audio
+      description: an spdx id, `CC0-1.0` for your own recordings, `CC-BY-4.0` if you want credit kept
+      placeholder: CC0-1.0
+    validations:
+      required: true
+  - type: input
+    id: link
+    attributes:
+      label: link to the pack
+      description: a repo, a zip, or a pr number if you already opened one
+    validations:
+      required: false
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: checks
+      options:
+        - label: python3 tools/packcheck.py voices/<name> prints ok
+          required: true
