@@ -17,13 +17,11 @@
 #include <QListWidget>
 #include <QListWidgetItem>
 #include <QMenu>
-#include <QPalette>
 #include <QPainter>
 #include <QPixmap>
 #include <QPointer>
 #include <QProcess>
 #include <QPushButton>
-#include <QRegularExpression>
 #include <QShowEvent>
 #include <QSlider>
 #include <QStandardPaths>
@@ -54,19 +52,6 @@ static QString clean_error(const QString &error, const QString &fallback)
         return fallback;
     const int cut = text.indexOf(QLatin1Char('\n'));
     return cut < 0 ? text : text.left(cut).trimmed();
-}
-
-static int first_number(const QString &text, int fallback)
-{
-    static const QRegularExpression digits(QStringLiteral("(\\d{1,3})"));
-    const QRegularExpressionMatch match = digits.match(text);
-    if (!match.hasMatch())
-        return fallback;
-    bool ok = false;
-    const int value = match.captured(1).toInt(&ok);
-    if (!ok)
-        return fallback;
-    return qBound(0, value, 100);
 }
 
 static QString pack_label(const pack &entry)
@@ -119,7 +104,13 @@ class cli
 public:
     using done = std::function<void(int, const QString &, const QString &)>;
 
-    cli() : program(QStandardPaths::findExecutable(QStringLiteral("yap"))) {}
+    cli()
+    {
+        const auto name = QStringLiteral("yap");
+        program = QStandardPaths::findExecutable(name, {QCoreApplication::applicationDirPath()});
+        if (program.isEmpty())
+            program = QStandardPaths::findExecutable(name);
+    }
 
     bool found() const
     {
@@ -145,11 +136,11 @@ public:
             if (callback)
                 callback(code, output, error);
         };
-        QObject::connect(process, &QProcess::errorOccurred, process, [finish](QProcess::ProcessError failure) {
+        QObject::connect(process, &QProcess::errorOccurred, owner, [finish](QProcess::ProcessError failure) {
             if (failure == QProcess::FailedToStart)
                 finish(-1, QString(), QStringLiteral("yap: not found in PATH"));
         });
-        QObject::connect(process, qOverload<int, QProcess::ExitStatus>(&QProcess::finished), process,
+        QObject::connect(process, qOverload<int, QProcess::ExitStatus>(&QProcess::finished), owner,
                          [process, finish](int code, QProcess::ExitStatus status) {
                              const QString output = QString::fromUtf8(process->readAllStandardOutput());
                              const QString error = QString::fromUtf8(process->readAllStandardError());
@@ -178,14 +169,16 @@ protected:
 private:
     void build_tray();
     void load_packs();
-    void load_volume();
+    void load_status();
     void fill_list();
     void filter_list(const QString &text);
     bool select_pack(const QString &name);
     void update_active_item();
     void set_active(const QString &name);
-    void preview_pack(bool force);
+    void stop_preview();
+    void preview_pack();
     void use_pack();
+    void activate_pack(const QString &name);
     void commit_volume();
     void push_volume(int value, const QString &note);
     void apply_volume(int value);
@@ -199,7 +192,7 @@ private:
     cli tool;
     QVector<pack> packs;
     QString active_name;
-    QString last_preview;
+    QString requested;
     QLabel *active_label = nullptr;
     QLabel *status_label = nullptr;
     QLabel *volume_label = nullptr;
@@ -219,10 +212,14 @@ private:
     QPointer<QProcess> preview_process;
     quint64 preview_token = 0;
     int volume_value = 100;
+    int saved_volume = 100;
     int restore_value = 70;
     bool muted = false;
     bool quiet_selection = false;
     bool quiet_volume = false;
+    bool writing = false;
+    bool switching = false;
+    bool started = false;
 };
 
 window::window(QWidget *parent) : QWidget(parent)
@@ -256,6 +253,16 @@ window::window(QWidget *parent) : QWidget(parent)
     auto *actions = new QHBoxLayout();
     preview_button = new QPushButton(QStringLiteral("preview"), this);
     use_button = new QPushButton(QStringLiteral("use"), this);
+    auto *updates = new QPushButton(QStringLiteral("check for updates"), this);
+    connect(updates, &QPushButton::clicked, this, [this, updates]() {
+        updates->setEnabled(false);
+        tool.run({QStringLiteral("update"), QStringLiteral("--check")}, this,
+                 [this, updates](int code, const QString &output, const QString &error) {
+                     updates->setEnabled(true);
+                     set_status((code ? error : output).trimmed());
+                 });
+    });
+    actions->addWidget(updates);
     actions->addWidget(preview_button);
     actions->addWidget(use_button);
     column->addLayout(actions);
@@ -277,9 +284,7 @@ window::window(QWidget *parent) : QWidget(parent)
 
     status_label = new QLabel(QStringLiteral("starting"), this);
     status_label->setWordWrap(true);
-    QPalette faded = status_label->palette();
-    faded.setColor(QPalette::WindowText, faded.color(QPalette::Disabled, QPalette::WindowText));
-    status_label->setPalette(faded);
+    status_label->setTextFormat(Qt::PlainText);
     column->addWidget(status_label);
 
     preview_button->setEnabled(false);
@@ -295,7 +300,7 @@ window::window(QWidget *parent) : QWidget(parent)
     volume_timer->setInterval(200);
 
     connect(preview_timer, &QTimer::timeout, this, [this]() {
-        preview_pack(false);
+        preview_pack();
     });
     connect(volume_timer, &QTimer::timeout, this, [this]() {
         commit_volume();
@@ -305,6 +310,7 @@ window::window(QWidget *parent) : QWidget(parent)
     });
     connect(pack_list, &QListWidget::currentItemChanged, this,
             [this](QListWidgetItem *current, QListWidgetItem *) {
+                stop_preview();
                 const bool usable = current != nullptr && tool.found();
                 preview_button->setEnabled(usable);
                 use_button->setEnabled(usable);
@@ -315,8 +321,7 @@ window::window(QWidget *parent) : QWidget(parent)
         use_pack();
     });
     connect(preview_button, &QPushButton::clicked, this, [this]() {
-        preview_timer->stop();
-        preview_pack(true);
+        preview_pack();
     });
     connect(use_button, &QPushButton::clicked, this, [this]() {
         use_pack();
@@ -342,10 +347,10 @@ void window::start()
         set_status(QStringLiteral("yap not found in PATH"));
         return;
     }
-    volume_slider->setEnabled(true);
+    started = true;
     search_box->setFocus();
     load_packs();
-    load_volume();
+    load_status();
 }
 
 void window::build_tray()
@@ -404,7 +409,7 @@ void window::load_packs()
                          continue;
                      const QJsonObject object = value.toObject();
                      const QString name = object.value(QStringLiteral("name")).toString();
-                     if (name.isEmpty())
+                     if (name.isEmpty() || object.value(QStringLiteral("clips")).toInt() == 0)
                          continue;
                      pack entry;
                      entry.name = name;
@@ -425,14 +430,26 @@ void window::load_packs()
              });
 }
 
-void window::load_volume()
+void window::load_status()
 {
-    tool.run({QStringLiteral("volume")}, this, [this](int code, const QString &output, const QString &error) {
-        if (code != 0) {
-            set_status(clean_error(error, QStringLiteral("could not read volume")));
+    const int before = writing || volume_timer->isActive() ? -1 : volume_value;
+    const QString pack = requested;
+    tool.run({QStringLiteral("--json"), QStringLiteral("status")}, this,
+             [this, before, pack](int code, const QString &output, const QString &error) {
+        const auto status = QJsonDocument::fromJson(output.toUtf8()).object();
+        const int level = status.value(QStringLiteral("volume")).toInt(-1);
+        volume_slider->setEnabled(true);
+        if (code != 0 || level < 0 || level > 100) {
+            set_status(clean_error(error, QStringLiteral("could not read yap status")));
+            update_mute_actions();
             return;
         }
-        apply_volume(first_number(output, volume_value));
+        if (!switching && requested == pack)
+            set_active(status.value(QStringLiteral("mode")).toString());
+        if (!writing && !volume_timer->isActive() && volume_value == before) {
+            saved_volume = level;
+            apply_volume(level);
+        }
     });
 }
 
@@ -457,13 +474,11 @@ void window::fill_list()
                       entry.name + QLatin1Char(' ') + entry.title + QLatin1Char(' ') + entry.author);
         item->setToolTip(pack_tip(entry));
     }
-    const bool picked = !active.isEmpty() && select_pack(active);
-    set_active(picked ? active : QString());
+    if (!active.isEmpty())
+        select_pack(active);
+    set_active(active);
     quiet_selection = false;
-
-    const bool usable = pack_list->currentItem() != nullptr && tool.found();
-    preview_button->setEnabled(usable);
-    use_button->setEnabled(usable);
+    filter_list(search_box->text());
 }
 
 void window::filter_list(const QString &text)
@@ -545,17 +560,25 @@ const pack *window::selected() const
     return nullptr;
 }
 
-void window::preview_pack(bool force)
+void window::stop_preview()
+{
+    preview_timer->stop();
+    ++preview_token;
+    if (preview_process && preview_process->state() != QProcess::NotRunning) {
+        preview_process->kill();
+        if (status_label->text().startsWith(QStringLiteral("preview ")))
+            set_status(QString());
+    }
+    preview_process = nullptr;
+}
+
+void window::preview_pack()
 {
     const pack *entry = selected();
-    if (!entry || !tool.found())
+    if (!entry || !tool.found() || !isVisible())
         return;
-    if (!force && entry->name == last_preview)
-        return;
-    last_preview = entry->name;
-    if (preview_process && preview_process->state() != QProcess::NotRunning)
-        preview_process->kill();
-    const quint64 token = ++preview_token;
+    stop_preview();
+    const quint64 token = preview_token;
     const QString name = entry->name;
     set_status(QStringLiteral("preview ") + name);
     preview_process = tool.run({QStringLiteral("preview"), name}, this,
@@ -574,19 +597,31 @@ void window::use_pack()
     const pack *entry = selected();
     if (!entry || !tool.found())
         return;
-    const QString name = entry->name;
+    stop_preview();
+    requested = entry->name;
+    if (!switching)
+        activate_pack(requested);
+}
+
+void window::activate_pack(const QString &name)
+{
+    switching = true;
     use_button->setEnabled(false);
     set_status(QStringLiteral("switching to ") + name);
     tool.run({name}, this, [this, name](int code, const QString &, const QString &error) {
+        if (code == 0)
+            set_active(name);
+        if (requested != name) {
+            activate_pack(requested);
+            return;
+        }
+        switching = false;
         const QListWidgetItem *current = pack_list->currentItem();
         use_button->setEnabled(current != nullptr && !current->isHidden() && tool.found());
         if (code != 0) {
             set_status(clean_error(error, QStringLiteral("could not select ") + name));
             return;
         }
-        for (pack &entry : packs)
-            entry.active = entry.name == name;
-        set_active(name);
         set_status(QStringLiteral("using ") + name);
     });
 }
@@ -599,12 +634,22 @@ void window::commit_volume()
 
 void window::push_volume(int value, const QString &note)
 {
-    if (!tool.found())
+    if (!tool.found() || writing)
         return;
+    writing = true;
     const int wanted = qBound(0, value, 100);
     tool.run({QStringLiteral("volume"), QString::number(wanted)}, this,
              [this, wanted, note](int code, const QString &, const QString &error) {
+                 writing = false;
+                 if (code == 0)
+                     saved_volume = wanted;
+                 if (wanted != volume_value) {
+                     if (!volume_timer->isActive())
+                         commit_volume();
+                     return;
+                 }
                  if (code != 0) {
+                     apply_volume(saved_volume);
                      set_status(clean_error(error, QStringLiteral("could not set volume")));
                      return;
                  }
@@ -647,8 +692,8 @@ void window::update_mute_actions()
 {
     if (!tray_mute || !tray_unmute)
         return;
-    tray_mute->setEnabled(tool.found() && !muted);
-    tray_unmute->setEnabled(tool.found() && muted);
+    tray_mute->setEnabled(volume_slider->isEnabled() && !muted);
+    tray_unmute->setEnabled(volume_slider->isEnabled() && muted);
 }
 
 void window::set_status(const QString &text)
@@ -677,11 +722,14 @@ void window::update_toggle_text()
 void window::showEvent(QShowEvent *event)
 {
     QWidget::showEvent(event);
+    if (started)
+        load_status();
     update_toggle_text();
 }
 
 void window::hideEvent(QHideEvent *event)
 {
+    stop_preview();
     QWidget::hideEvent(event);
     update_toggle_text();
 }
@@ -702,7 +750,9 @@ int main(int argc, char *argv[])
     QApplication app(argc, argv);
     QApplication::setApplicationName(QStringLiteral("yap-ui"));
     QApplication::setApplicationDisplayName(QStringLiteral("yap"));
-    QApplication::setDesktopFileName(QStringLiteral("org.yap.quick"));
+    QApplication::setDesktopFileName(QStringLiteral("yap"));
+    if (argc == 3 && QString::fromLocal8Bit(argv[1]) == QStringLiteral("--export-icon"))
+        return make_icon().pixmap(64, 64).save(QString::fromLocal8Bit(argv[2])) ? 0 : 1;
     QApplication::setWindowIcon(make_icon());
     QApplication::setQuitOnLastWindowClosed(false);
 

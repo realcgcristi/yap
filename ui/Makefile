@@ -14,6 +14,9 @@ yap-ui: main.cpp
 
 install: yap-ui
 	install -Dm755 yap-ui $(DESTDIR)$(BINDIR)/yap-ui
+	install -Dm644 yap.desktop "$(DESTDIR)$(PREFIX)/share/applications/yap.desktop"
+	install -d "$(DESTDIR)$(PREFIX)/share/icons/hicolor/64x64/apps"
+	QT_QPA_PLATFORM=offscreen ./yap-ui --export-icon "$(DESTDIR)$(PREFIX)/share/icons/hicolor/64x64/apps/yap.png"
 
 clean:
 	rm -f yap-ui

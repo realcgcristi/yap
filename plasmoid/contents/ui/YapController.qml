@@ -21,8 +21,11 @@ Item {
     property bool yapAvailable: true
     property string note: ""
     property string picked: ""
+    property string switching: ""
+    property string requested: ""
+    property int writing: -1
 
-    readonly property bool canPreview: Yap.isPackName(mode)
+    readonly property bool canPreview: currentIndex >= 0
     readonly property int currentIndex: Yap.indexOf(packs, mode)
     readonly property string pickedName: picked.length > 0 ? picked : mode
 
@@ -60,14 +63,18 @@ Item {
 
     function use(name) {
         const command = Yap.selectCommand(name)
-        if (command.length === 0)
+        if (command.length === 0 || Yap.indexOf(packs, name) < 0)
             return
+        requested = name
         note = "switching to " + name
+        if (switching.length > 0)
+            return
+        switching = name
         shell.run(command)
     }
 
     function cycle(delta) {
-        const name = Yap.step(packs, mode, delta)
+        const name = Yap.step(packs, requested || mode, delta)
         if (name.length === 0)
             return
         use(name)
@@ -83,8 +90,9 @@ Item {
 
     function commitVolume() {
         const command = Yap.volumeCommand(volume)
-        if (command.length === 0)
+        if (command.length === 0 || writing >= 0)
             return
+        writing = volume
         shell.run(command)
     }
 
@@ -111,10 +119,11 @@ Item {
                 return
             }
             yapAvailable = true
-            mode = status.mode
+            if (!switching)
+                mode = status.mode
             running = status.active
             quiet = status.quiet
-            if (!volumeTimer.running)
+            if (!volumeTimer.running && writing < 0)
                 volume = status.volume
             return
         }
@@ -159,33 +168,49 @@ Item {
                 return
             if (code === 127)
                 yapAvailable = false
-            note = code === 0 ? "" : Yap.firstLine(error, "could not preview " + name)
+            if (note === "previewing " + name)
+                note = code === 0 ? "" : Yap.firstLine(error, "could not preview " + name)
             return
         }
 
         if (command.indexOf(volumePrefix) === 0) {
             const level = Number(command.slice(volumePrefix.length))
-            if (!Yap.isVolume(level))
+            if (writing !== level)
                 return
-            if (code === 0)
-                volume = level
-            note = code === 0 ? "" : Yap.firstLine(error, "could not set the volume")
+            writing = -1
+            if (volume !== level) {
+                if (!volumeTimer.running)
+                    commitVolume()
+            } else if (code !== 0) {
+                note = Yap.firstLine(error, "could not set the volume")
+                refreshStatus()
+            }
             return
         }
 
         if (command.indexOf("yap ") === 0) {
             const name = command.slice(4)
-            if (!Yap.isPackName(name))
+            if (name !== switching)
                 return
+            switching = ""
+            if (code === 0)
+                mode = name
+            const next = requested
+            requested = ""
+            if (next !== name) {
+                use(next)
+                return
+            }
             if (code !== 0) {
                 if (code === 127)
                     yapAvailable = false
                 note = Yap.firstLine(error, "could not switch to " + name)
                 return
             }
-            mode = name
-            picked = name
-            note = ""
+            if (note === "switching to " + name) {
+                picked = name
+                note = ""
+            }
             refreshStatus()
         }
     }

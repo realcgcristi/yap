@@ -14,9 +14,9 @@ PlasmoidItem {
 
     Plasmoid.icon: "preferences-desktop-keyboard"
     Plasmoid.title: "yap"
-    Plasmoid.toolTipMainText: "yap"
-    Plasmoid.toolTipSubText: root.toolTipText()
-    Plasmoid.toolTipTextFormat: Text.PlainText
+    toolTipMainText: "yap"
+    toolTipSubText: root.toolTipText()
+    toolTipTextFormat: Text.PlainText
 
     preferredRepresentation: root.planar ? root.fullRepresentation : null
 
@@ -27,11 +27,14 @@ PlasmoidItem {
         lines.push(yapController.mode.length > 0 ? "pack: " + yapController.mode : "no pack selected")
         lines.push(yapController.running ? "service: running" : "service: stopped")
         if (yapController.quiet)
-            lines.push("sounds are paused")
+            lines.push("quiet mode enabled")
         lines.push("volume: " + yapController.volume + "%")
         if (yapController.note.length > 0)
             lines.push(yapController.note)
-        lines.push("click previews, wheel changes packs")
+        if (yapController.canPreview)
+            lines.push("click previews")
+        if (Plasmoid.configuration.cycleOnScroll !== false)
+            lines.push("wheel changes packs")
         return lines.join("\n")
     }
 
@@ -123,6 +126,7 @@ PlasmoidItem {
             Layout.rightMargin: Kirigami.Units.gridUnit / 2
             visible: text.length > 0
             text: yapController.note
+            textFormat: Text.PlainText
             wrapMode: Text.WordWrap
             opacity: 0.7
             font: Kirigami.Theme.smallFont
@@ -146,7 +150,7 @@ PlasmoidItem {
                 id: packRow
                 width: packView.width
                 text: modelData.title
-                highlighted: modelData.current
+                highlighted: modelData.name === yapController.mode
                 onClicked: yapController.preview(modelData.name)
 
                 PlasmaComponents3.ToolTip {
@@ -174,15 +178,15 @@ PlasmoidItem {
                 Layout.fillWidth: true
                 text: "preview"
                 icon.name: "media-playback-start"
-                enabled: yapController.canPreview
-                onClicked: yapController.previewCurrent()
+                enabled: Yap.indexOf(yapController.packs, yapController.pickedName) >= 0
+                onClicked: yapController.preview(yapController.pickedName)
             }
 
             PlasmaComponents3.Button {
                 Layout.fillWidth: true
                 text: "use"
                 icon.name: "dialog-ok-apply"
-                enabled: Yap.isPackName(yapController.pickedName) && yapController.pickedName !== yapController.mode
+                enabled: Yap.indexOf(yapController.packs, yapController.pickedName) >= 0 && (yapController.pickedName !== yapController.mode || !yapController.running)
                 onClicked: yapController.use(yapController.pickedName)
             }
         }

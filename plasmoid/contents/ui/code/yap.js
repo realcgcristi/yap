@@ -44,7 +44,7 @@ function parsePacks(text) {
     var packs = []
     for (var i = 0; i < parsed.length; ++i) {
         var entry = parsed[i]
-        if (!entry || !isPackName(entry.name))
+        if (!entry || !isPackName(entry.name) || !(Number(entry.clips) > 0))
             continue
         packs.push({
             name: entry.name,
