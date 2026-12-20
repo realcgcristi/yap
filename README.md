@@ -19,40 +19,14 @@ yap plays a sound for every key you press.
 
 switch thocks, animal crossing bleeps, a typewriter, minecraft eating noises, a dial tone for your numbers row. 224 packs, one sound per key press, mixed into a single pipewire stream.
 
-it started as "i want the animal crossing voice while i type" and turned into a whole thing: a live typing test, per-app sounds, a recorder that turns your own keyboard into a pack, and packs you can send to other people.
-
-[![yap test with animalese. i ran top. i was not on the list.](.github/art/test.svg)](.github/art/demo.mp3)
-
-**[hear the same line five ways](.github/art/demo.mp3)** · 22 seconds · animalese, wallhack-k-001, villager, gateron red, typewriter
-
-## what works
-
-- 224 packs. cherry mx reds and blues, gateron, topre, buckling spring, real boards like the wooting and the aula f75, plus voices and meme sounds
-- live typing test with wpm, accuracy, search and a sound browser, that's `yap test`
-- record your own board with a mic and use it right away, `yap record <name>`
-- per key bindings, per app sounds, volume, pitch, key release sounds, layering up to four packs together
-- listens to up to 16 readable keyboards at once, and one board can get its own pack, `yap device`
-- goes quiet while your sink is muted or audio capture is active, `yap quiet on` (needs pactl and python-gobject)
-- lifetime keystrokes and best wpm, with a bar graph per day, `yap stats --graph`
-- mouse clicks and scroll ticks as a separate pack, off until you ask for it, `yap mouse on`
-- master volume and pitch change live. changing a pack volume or toggling quiet mode restarts the player once
-- letter sounds follow your keyboard layout, so azerty and qwertz get the right letters, `yap layout`
-- packs are one file you can hand to a friend, and `yap pack submit <name>` opens a pull request after confirmation
-- a qt picker with search and a tray icon, plus a plasma widget, if you want a window instead of a terminal
-- a service that survives unplugging the board, resume, and a usb port change, and that runs sandboxed with no network at all
-- everything stays local. no account, no telemetry, no network calls in the background
+<p align="center">
+  <img src=".github/art/test.png" width="543" alt="yap test with wallhack-k-001 at 120 wpm. the group chat is typing. i fear the worst."><br>
+  <sub><code>yap test</code> · ← → change sound · l type live · enter select</sub>
+</p>
 
 ## install
 
-on x86_64 arch, cachyos, endeavour or manjaro, use the recipe from github with git and base-devel installed. no aur account or helper needed.
-
-```
-git clone https://github.com/realcgcristi/yap
-cd yap/packaging/aur
-makepkg -si
-```
-
-this builds both packages from the matching github release and verifies the archive against the recipe. the qt package includes the picker and the [plasma widget](plasmoid/README.md). the command conflicts with the yap prolog compiler. check pacman's prompt before replacing anything.
+for windows, see the [windows port](win/README.md).
 
 from source on linux, with git, python 3.10+, a c compiler, pkg-config, linux input headers, pipewire and libsndfile development files, and a systemd user session
 
@@ -70,6 +44,16 @@ install -Dm644 systemd/typing-sounds.service ~/.config/systemd/user/typing-sound
 ```
 
 keep `~/.local/bin` in your path after logging back in. for the optional picker install qt6 widgets, make and a c++ compiler, then run `make -C ui install PREFIX="$HOME/.local"`.
+
+once the matching github release is available, users of x86_64 arch, cachyos, endeavour or manjaro can use the recipe from github with git and base-devel installed. no aur account or helper needed.
+
+```
+git clone https://github.com/realcgcristi/yap
+cd yap/packaging/aur
+makepkg -si
+```
+
+this builds both packages from the matching github release and verifies the archive against the recipe. the qt package includes the picker and the [plasma widget](plasmoid/README.md). the command conflicts with the yap prolog compiler. check pacman's prompt before replacing anything.
 
 use one install method per account. the local engine and user service take priority over the packaged ones.
 
@@ -162,7 +146,6 @@ if `yap doctor` says packs are missing on a package install, reinstall the packa
 - master volume and pitch use a fifo in the data folder. if that pipe is unavailable, the cli restarts the running service to apply the change
 - clips are plain 22050 hz mono wav, so a pack is just a folder with `0.wav`, `1.wav` and so on
 - every pack is levelled to the same loudness on load, up to 12 db either way, under a peak ceiling, so switching packs does not jump. the spread across the 224 shipped packs was 15 db before that
-- on one laptop, key to render is p50 1.6 ms and p99 4.4 ms, with whatever pipewire hands out on top. `yap bench` prints your own
 - per-app sounds use a kwin script, which is why that part is plasma only
 
 ## privacy
@@ -177,11 +160,9 @@ the supplied service isolates the player in a private network namespace, restric
 
 ## rough edges
 
-- linux only. evdev and pipewire, no windows or mac version
 - letter sounds follow the layout you tell it, or the one kde reports. unmapped keys fall back to physical us letter positions or a random letter
 - some packs are different takes from the same keyboard. the pack count includes those variations
 - per-app sounds need plasma 6, python-dbus and python-gobject. if kwin starts late or restarts, yap plays your usual pack until it reconnects
-- no man page yet, `yap help` is the manual
 - the qt picker and the plasma widget need qt6. the cli does not
 - mouse sounds need a readable mouse device, same deal as the keyboard
 
