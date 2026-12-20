@@ -45,12 +45,12 @@ def problems_of(folder, strict):
     loud = []
     loudest = 0
     stems = [clip.stem for clip in clips]
-    numbered = sorted(int(stem) for stem in stems if stem.isdigit())
+    numbered = sorted(int(stem) for stem in stems if stem.isdecimal())
     if len(numbered) == len(clips):
         if numbered != list(range(len(clips))):
             problems.append('clips must run from 0.wav to the last one with no gaps')
-    elif sorted(stems) != [chr(97 + slot) for slot in range(len(clips))]:
-        problems.append('clips must be 0.wav and up, or a.wav and up')
+    elif sorted(stems) != list('abcdefghijklmnopqrstuvwxyz'):
+        problems.append('clips must be 0.wav and up, or a.wav to z.wav')
     for clip in clips:
         if clip.is_symlink():
             problems.append(f'{clip.name} is a symlink')
@@ -59,15 +59,20 @@ def problems_of(folder, strict):
             with wave.open(str(clip)) as handle:
                 width = (handle.getnchannels(), handle.getsampwidth(), handle.getframerate())
                 count = handle.getnframes()
+                if width != (1, 2, RATE):
+                    problems.append(f'{clip.name} is {width[2]}hz {width[0]}ch {width[1] * 8}bit, wanted {RATE}hz mono 16bit')
+                    continue
+                if not SHORTEST <= count <= LONGEST:
+                    problems.append(f'{clip.name} is {count} frames, wanted {SHORTEST} to {LONGEST} frames')
+                    continue
+                raw = handle.readframes(count)
         except (OSError, EOFError, wave.Error) as error:
             problems.append(f'{clip.name} will not open, {error}')
             continue
-        else:
-            with wave.open(str(clip)) as handle:
-                raw = handle.readframes(count)
-        samples = array.array('h', raw)
         if len(raw) != count * 2:
             problems.append(f'{clip.name} is shorter than its header says')
+            continue
+        samples = array.array('h', raw)
         peak = max(map(abs, samples), default=0)
         loudest = max(loudest, peak)
         lead = 0
@@ -80,10 +85,6 @@ def problems_of(folder, strict):
             problems.append(f'{clip.name} hits full scale, it will clip')
         if peak < 263:
             problems.append(f'{clip.name} is silent, peak {peak} of 32767')
-        if width != (1, 2, RATE):
-            problems.append(f'{clip.name} is {width[2]}hz {width[0]}ch {width[1] * 8}bit, wanted {RATE}hz mono 16bit')
-        if not SHORTEST <= count <= LONGEST:
-            problems.append(f'{clip.name} is {count / RATE * 1000:.0f}ms, wanted 5 to 2000ms')
         frames += count
     if frames > LIMIT:
         problems.append(f'the pack is {frames / RATE:.0f}s long, the cap is 120s')

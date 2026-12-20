@@ -1,5 +1,7 @@
 #!/usr/bin/python3
 import array
+from contextlib import contextmanager
+from copy import deepcopy
 import json
 import os
 from pathlib import Path
@@ -28,10 +30,18 @@ def seed():
     if not system_voices.is_dir():
         return
     for pack in system_voices.iterdir():
-        if pack.is_dir() and not (root/pack.name).exists():
-            (root/pack.name).symlink_to(pack)
+        dest = root/pack.name
+        if not pack.is_dir() or dest.exists():
+            continue
+        try:
+            if dest.is_symlink():
+                dest.unlink()
+            dest.symlink_to(pack)
+        except FileExistsError:
+            continue
 
-if not {'--version','-V','--complete'} & set(sys.argv):
+versionOnly = sys.argv[1:] in (['--version'],['-V'],['version'])
+if not versionOnly and '--complete' not in sys.argv:
     try:
         seed()
     except OSError:
@@ -81,8 +91,25 @@ def readsettings():
                 raise ValueError(f'{name} should be a {kind.__name__}')
         for name in ('volumes','mix'):
             if name in data:
-                data[name] = {key: value for key, value in data[name].items()
-                              if isinstance(value,int) and not isinstance(value,bool)}
+                minimum = 1 if name=='mix' else 0
+                data[name] = {k:v for k,v in data[name].items() if type(v) is int and minimum<=v<=100}
+        if len(data.get('mix',{}))>4:
+            data.pop('mix')
+        for name in ('favorites','imports'):
+            if name in data:
+                data[name] = list(dict.fromkeys(x for x in data[name] if isinstance(x,str)))
+        for name in ('mouse_device','layout','variant','release'):
+            if name in data and (not isinstance(data[name],str) or '\0' in data[name]):
+                data.pop(name)
+        for name in ('quiet','mouse'):
+            if name in data and not isinstance(data[name],bool):
+                data.pop(name)
+        pitch = data.get('pitch',1)
+        if type(pitch) not in (float,int) or not .5<=pitch<=2:
+            data.pop('pitch')
+        if 'stats' in data:
+            stats = data['stats']
+            data['stats'] = {k:v for k,v in stats.items() if type(v) is int and v>=0} if isinstance(stats,dict) else {}
         return data
     except (OSError,ValueError) as error:
         broken = config.with_name(config.name+'.broken')
@@ -97,15 +124,15 @@ def readsettings():
         print(f'settings.json was unreadable ({error}), moved it to {broken.name}',file=sys.stderr)
         return {}
 
-settings = readsettings()
+settings = {} if versionOnly else readsettings()
 try:
     mode = (root/'voice').read_text().strip().split('=')[-1]
 except (OSError,UnicodeDecodeError):
-    mode = 'red'
+    mode = None
 bindings = settings.setdefault('bindings',{})
 volumes = settings.setdefault('volumes',{})
 custom = settings.setdefault('imports',[])
-custom = [name for name in custom if isinstance(name,str) and re.fullmatch(r'[a-z0-9][a-z0-9-]{0,59}',name)]
+custom = [name for name in custom if name not in names and re.fullmatch(r'[a-z0-9][a-z0-9-]{0,59}',name)]
 settings['imports'] = custom
 names += custom
 favorites = settings.setdefault('favorites',[])
@@ -115,7 +142,7 @@ primary = [name for group,items in boards.items() if group not in ('Release','Sp
 primary += [name for name in touch if name not in primary]
 variants = [name for name in styles if name not in primary]
 for code,pack in list(bindings.items()):
-    if not (code.isdigit() and 0 < int(code) <= 767) or pack not in names:
+    if not (re.fullmatch(r'[0-9]{1,3}',code) and 0 < int(code) <= 767) or pack not in names:
         bindings.pop(code)
 for app,pack in list(apps.items()):
     if pack not in names:
@@ -140,7 +167,11 @@ def shelf(name):
     return 0 < len(list((root/name).glob('*.wav'))) <= 256
 
 def fallback():
-    return next((name for name in ('red','animalese','villager') if shelf(name)),None)
+    preferred = ['red','animalese','villager','gateron-red']
+    return next((name for name in preferred+primary+names if shelf(name)),None)
+
+if not versionOnly and mode not in names and mode not in ('mix','shuffle'):
+    mode = fallback() or 'red'
 
 def sound(arg):
     arg = arg.lower().removeprefix('cherry-mx-').removeprefix('mx-')
@@ -149,6 +180,9 @@ def sound(arg):
     return name
 
 def system(*args):
+    if args==('restart',):
+        # manual pack changes can exhaust systemd's crash limit
+        subprocess.run(['systemctl','--user','reset-failed',service],stderr=subprocess.DEVNULL)
     return subprocess.run(['systemctl','--user',*args,service],check=True)
 
 def active():
@@ -174,16 +208,47 @@ def control(*frames):
     finally:
         os.close(handle)
 
+previous = deepcopy(settings)
+
+def merged():
+    data = readsettings()
+    for name in previous.keys()-settings.keys():
+        data.pop(name,None)
+    for name,value in settings.items():
+        old = previous.get(name)
+        if value==old:
+            continue
+        if name in ('bindings','volumes','apps','boards'):
+            old = old or {}
+            current = data.setdefault(name,{})
+            for key in old.keys()-value.keys():
+                current.pop(key,None)
+            current.update({k:v for k,v in value.items() if old.get(k)!=v})
+        elif name in ('imports','favorites'):
+            current = data.get(name,[])
+            data[name] = [item for item in current if item not in old or item in value]
+            data[name].extend(item for item in value if item not in old and item not in current)
+        else:
+            data[name] = value
+    return data
+
+def write(path,text):
+    with tempfile.NamedTemporaryFile(mode='w',dir=root,delete=False) as out:
+        tmp = Path(out.name)
+        try:
+            out.write(text)
+            out.flush()
+            tmp.replace(path)
+        finally:
+            tmp.unlink(missing_ok=True)
+
 def save(restart=True):
-    handle,path = tempfile.mkstemp(dir=root,prefix='settings.',suffix='.tmp')
-    try:
-        with os.fdopen(handle,'w') as out:
-            out.write(json.dumps(settings,indent=2)+'\n')
-        os.chmod(path,0o600)
-        os.replace(path,config)
-    except OSError:
-        Path(path).unlink(missing_ok=True)
-        raise
+    import fcntl
+    global previous
+    with (root/'settings.lock').open('a') as lock:
+        fcntl.flock(lock,fcntl.LOCK_EX)
+        write(config,json.dumps(merged(),indent=2)+'\n')
+        previous = deepcopy(settings)
     if restart and active():
         system('restart')
 
@@ -201,8 +266,15 @@ def key(name):
 def plan(chosen=None):
     pack = chosen or mode
     layers = dict(settings.get('mix',{})) if pack=='mix' else {}
-    main = [] if pack=='mix' and not layers else \
-           list(layers) or (mix if pack=='shuffle' else [sound(pack)])
+    if pack=='shuffle':
+        main = [name for name in mix if shelf(name)] or [name for name in primary if shelf(name)]
+        if not main:
+            main = [name for name in names if name!='moan' and shelf(name)][:255]
+        require(main,'no sounds available for shuffle')
+    elif pack=='mix':
+        main = list(layers)
+    else:
+        main = [sound(pack)]
     env = {k:v for k,v in os.environ.items() if not k.startswith('YAP_')}
     env['YAP_PITCH'] = str(settings.get('pitch',1))
     pipe = root/'control'
@@ -216,11 +288,12 @@ def plan(chosen=None):
     if chosen:
         env['YAP_PREVIEW'] = '1'
     else:
+        env['YAP_VOLUME'] = str(volumes.get('master',100))
         if settings.get('quiet'):
             env['YAP_QUIET'] = '1'
         env['YAP_STATS'] = str(root/'count')
     mapping = {} if chosen else bindings.copy()
-    if pack == 'typewriter':
+    if pack == 'typewriter' and shelf('bell'):
         mapping.setdefault('28','bell')
     rules = {} if chosen else apps
     if not chosen:
@@ -249,10 +322,8 @@ def plan(chosen=None):
     if rules:
         env['YAP_APPS'] = '1'
     if settings.get('mouse') and not chosen and (root/'mouse').is_dir():
-        found = mousepath()
-        if found:
-            bank.append('mouse')
-            env['YAP_MOUSE'] = found
+        bank.append('mouse')
+        env['YAP_MOUSE'] = settings.get('mouse_device') or 'auto'
     boards = {key:value for key,value in settings.get('boards',{}).items()
               if value in names and shelf(value) and
               re.fullmatch(r'[0-9a-f]{4}:[0-9a-f]{4}(:[0-9a-zA-Z._-]{1,63})?',key)}
@@ -261,7 +332,7 @@ def plan(chosen=None):
             if name not in bank:
                 bank.append(name)
     release = settings.get('release')
-    if release and not chosen:
+    if release and not chosen and (release=='on' or release in names):
         if release=='on':
             release = next((name+'-release' for name in sorted(wide,key=len,reverse=True)
                             if pack==name or pack.startswith(name+'-')),'leopold-release')
@@ -282,57 +353,84 @@ def plan(chosen=None):
     for name in bank:
         n = len(list((root/name).glob('*.wav')))
         require(0 < n <= 256, f'missing or oversized pack: {name}')
-        meta = manifest(name)
+        meta = manifest(name,n)
         gain = {'animalese':.27,'villager':.17,'moan':.14}.get(name,.2)
-        gain *= meta['gain']*volumes.get(name,100)*volumes.get('master',100)/10000
-        keyed = name=='animalese' or (name in styles and n == 29) or (meta['keyed'] and n >= 26)
+        gain *= meta['gain']*volumes.get(name,100)/100
+        if chosen:
+            gain *= volumes.get('master',100)/100
+        keyed = meta['keyed'] and n >= 26
         codes = ','.join(k for k,v in mapping.items() if v == name)
         specs.append(f'{name}:{n}:{gain}:{int(keyed)}:{codes}')
     return [str(engine),str(len(main)),*specs],env,{k:bank.index(v)+1 for k,v in rules.items()}
 
-def quietnow():
-    muted = subprocess.run(['pactl','get-sink-mute','@DEFAULT_SINK@'],capture_output=True,text=True)
-    if 'yes' in muted.stdout:
-        return True
-    sources = subprocess.run(['pactl','list','source-outputs'],capture_output=True,text=True)
-    return 'Corked: no' in sources.stdout
-
 def watch(send):
     import select
-    import time
+    env = dict(os.environ,LC_ALL='C')
     state = None
-    def aim():
+    def query(*args):
+        return subprocess.check_output(['pactl',*args],env=env,stderr=subprocess.DEVNULL,timeout=3)
+    def refresh():
         nonlocal state
-        now = quietnow()
+        muted = b'yes' in query('get-sink-mute','@DEFAULT_SINK@')
+        now = muted or b'Corked: no' in query('list','source-outputs')
         if now != state:
             state = now
             send(254 if now else 253)
-    aim()
+    while True:
+        try:
+            with subprocess.Popen(['pactl','subscribe'],env=env,stdout=subprocess.PIPE) as events:
+                try:
+                    refresh()
+                    while events.poll() is None:
+                        ready,_,_ = select.select([events.stdout],[],[],5)
+                        if ready:
+                            batch = os.read(events.stdout.fileno(),65536)
+                            if not batch:
+                                break
+                            if not re.search(rb' on (sink |source-output |server )',batch):
+                                continue
+                        refresh()
+                finally:
+                    events.terminate()
+        except (OSError,subprocess.SubprocessError):
+            pass
+        time.sleep(2)
+
+def session():
     try:
-        events = subprocess.Popen(['pactl','subscribe'],stdout=subprocess.PIPE,text=True,bufsize=1)
-    except OSError:
-        events = None
-    if events is None:
-        while True:
-            time.sleep(5)
-            aim()
+        import dbus.service
+        from dbus.mainloop.glib import DBusGMainLoop
+        from gi.repository import GLib
+    except ImportError:
+        raise RuntimeError('install python-dbus and python-gobject for per-app sounds')
+    DBusGMainLoop(set_as_default=True)
     try:
-        while events.poll() is None:
-            ready,_,_ = select.select([events.stdout],[],[],5)
-            if not ready:
-                aim()
-                continue
-            line = events.stdout.readline()
-            if not line:
-                break
-            if line.startswith(('Event','sink','source')):
-                aim()
-    finally:
-        events.terminate()
+        return dbus.SessionBus()
+    except dbus.DBusException as error:
+        raise RuntimeError('per-app sounds need a session bus') from error
+
+def desktop():
+    try:
+        bus = session()
+    except RuntimeError as error:
+        return str(error)
+    import dbus
+    try:
+        if bus.name_has_owner('org.kde.KWin'):
+            return ''
+    except dbus.DBusException:
+        pass
+    return 'per-app sounds need KWin'
 
 def play():
     os.chdir(root)
     argv,env,rules = plan()
+    if rules:
+        try:
+            bus = session()
+        except RuntimeError as error:
+            print(error,file=sys.stderr)
+            rules = {}
     if not rules and 'YAP_QUIET' not in env:
         os.execve(argv[0],argv,env)
     import signal
@@ -344,8 +442,7 @@ def play():
     loop = GLib.MainLoop()
     api = None
     with subprocess.Popen(argv,env=env,stdin=subprocess.PIPE,bufsize=0) as player:
-        import threading as threads
-        writing = threads.Lock()
+        writing = threading.Lock()
         def send(*values):
             try:
                 with writing:
@@ -355,11 +452,6 @@ def play():
         try:
             if rules:
                 import dbus.service
-                from dbus.mainloop.glib import DBusGMainLoop
-                DBusGMainLoop(set_as_default=True)
-                bus = dbus.SessionBus()
-                api = dbus.Interface(bus.get_object('org.kde.KWin','/Scripting',introspect=False),
-                                     'org.kde.kwin.Scripting')
                 script = root/'focus.js'
                 script.write_text('const rules = '+json.dumps(rules)+';\n'+"""
 function focus() {
@@ -376,28 +468,49 @@ focus();
                     def Focus(self,value):
                         if value.isdecimal() and int(value)<=255:
                             send(int(value))
-                Listener(dbus.service.BusName('org.yap.Player',bus),'/yap')
+                listener = Listener(dbus.service.BusName('org.yap.Player',bus),'/yap')
+                def connect(owner):
+                    nonlocal api
+                    api = None
+                    send(0)
+                    if not owner:
+                        return
+                    try:
+                        proxy = bus.get_object(owner,'/Scripting',introspect=False)
+                        scripting = dbus.Interface(proxy,'org.kde.kwin.Scripting')
+                        if scripting.isScriptLoaded('yap-focus'):
+                            scripting.unloadScript('yap-focus')
+                        sid = scripting.loadScript(str(script),'yap-focus',signature='ss')
+                        if sid<0:
+                            print('KWin failed to load yap-focus',file=sys.stderr)
+                            return
+                        api = scripting
+                        plugin = bus.get_object(owner,f'/Scripting/Script{sid}')
+                        dbus.Interface(plugin,'org.kde.kwin.Script').run()
+                    except dbus.DBusException as error:
+                        print('per-app sounds unavailable:',error,file=sys.stderr)
+                watcher = bus.watch_name_owner('org.kde.KWin',connect)
             if 'YAP_QUIET' in env:
                 threading.Thread(target=watch,args=(send,),daemon=True).start()
-            if api:
-                if api.isScriptLoaded('yap-focus'):
-                    api.unloadScript('yap-focus')
-                sid = api.loadScript(str(script),'yap-focus',signature='ss')
-                require(sid>=0,'KWin failed to load yap-focus')
-                plugin = bus.get_object('org.kde.KWin',f'/Scripting/Script{sid}')
-                dbus.Interface(plugin,'org.kde.kwin.Script').run()
             def alive():
                 if player.poll() is None:
                     return True
                 loop.quit()
                 return False
             GLib.timeout_add_seconds(1,alive)
-            GLib.unix_signal_add(0,signal.SIGTERM,loop.quit)
+            try:
+                from gi.repository import GLibUnix
+                GLibUnix.signal_add(0,signal.SIGTERM,loop.quit)
+            except ImportError:
+                GLib.unix_signal_add(0,signal.SIGTERM,loop.quit)
             loop.run()
         finally:
             player.terminate()
             if api:
-                api.unloadScript('yap-focus')
+                try:
+                    api.unloadScript('yap-focus',timeout=2)
+                except dbus.DBusException:
+                    pass
         if player.poll() not in (None,0,-signal.SIGTERM):
             sys.exit(1)
 
@@ -433,6 +546,7 @@ def ingest(path):
                 'license': 'MIT', 'description': f'{name.replace("-"," ")} imported with yap',
                 'version': '1.0.0'}
         (Path(tmp)/'pack.json').write_text(json.dumps(data,indent=2)+'\n')
+        checked(Path(tmp))
         Path(tmp).rename(root/name)
     custom.append(name)
     names.append(name)
@@ -516,9 +630,16 @@ def quiet(arg=None):
         print('on' if settings.get('quiet') else 'off')
         return
     require(arg in ('on','off'),'use yap quiet on or yap quiet off')
-    settings['quiet'] = arg=='on'
-    live = control(254 if arg=='on' else 253)
-    save(not live)
+    enabled = arg=='on'
+    if enabled:
+        require(shutil.which('pactl'),'install libpulse for quiet mode')
+        try:
+            from gi.repository import GLib
+        except ImportError:
+            sys.exit('install python-gobject for quiet mode')
+    if enabled != bool(settings.get('quiet')):
+        settings['quiet'] = enabled
+        save()
     print(arg)
 
 def history():
@@ -543,12 +664,17 @@ def stats(arg=None):
         try: total = int(count.read_text().strip() or 0)
         except ValueError: total = 0
     if arg == 'reset':
-        for path in (count,root/'count.days',root/'count.day'):
-            path.unlink(missing_ok=True)
-        settings.pop('stats',None)
-        save(False)
-        if active():
-            system('restart')
+        running = active()
+        if running:
+            system('stop')
+        try:
+            for path in (count,root/'count.days',root/'count.day'):
+                path.unlink(missing_ok=True)
+            settings.pop('stats',None)
+            save(False)
+        finally:
+            if running:
+                system('start')
         print('stats reset')
         return
     require(arg in (None,'--json','--graph'),'use yap stats, yap stats --graph, yap stats --json or yap stats reset')
@@ -709,7 +835,8 @@ def record(words):
     words = [word for word in words if word!='--keys']
     require(words,'use yap record <name> [seconds] [--keys]')
     name = re.sub('[^a-z0-9]+','-',words[0].lower()).strip('-')
-    require(0<len(name)<=60 and name not in names+commands+list(aliases) and not (root/name).exists(),
+    require(0<len(name)<=60 and not name.startswith(('mx-','cherry-mx-')) and
+            name not in names+commands+list(aliases) and not (root/name).exists(),
             'pick another name, that one is taken or invalid')
     seconds = 8.0
     if len(words)>1:
@@ -742,6 +869,7 @@ def record(words):
         if keys:
             data['keyed'] = True
         (pack/'pack.json').write_text(json.dumps(data,indent=2)+'\n')
+        checked(pack)
         pack.rename(root/name)
     finally:
         shutil.rmtree(tmp,ignore_errors=True)
@@ -764,7 +892,7 @@ def doctor(arg=None):
     checks = {}
     checks['device'] = (readable,node,fix)
     checks['engine'] = (os.access(engine,os.X_OK),str(engine),
-                        'pacman -S yap-typing' if packaged() else 'run yap update <source folder>')
+                        'reinstall yap-typing with makepkg -si' if packaged() else 'run yap update <source folder>')
     checks['ffmpeg'] = (bool(shutil.which('ffmpeg')),'imports and recording','pacman -S ffmpeg')
     checks['headers'] = (Path('/usr/include/linux/input-event-codes.h').exists(),'key bindings',
                          'pacman -S linux-api-headers')
@@ -777,29 +905,36 @@ def doctor(arg=None):
     checks['pipewire'] = (graph,'audio graph','systemctl --user start pipewire')
     empty = [name for name in names if not list((root/name).glob('*.wav'))]
     checks['packs'] = (not empty,f'{len(names)-len(empty)} of {len(names)}',
-                       'pacman -S yap-typing' if packaged() else 'run yap update <source folder>')
+                       'reinstall yap-typing with makepkg -si' if packaged() else 'run yap update <source folder>')
     assigned = settings.get('boards',{})
     stale = [key for key,value in assigned.items() if not shelf(value)]
     checks['boards'] = (not stale,f'{len(assigned)-len(stale)} of {len(assigned)}',
                         'yap device <n> <pack> or yap device auto')
-    if settings.get('quiet') or apps:
+    if apps:
+        problem = desktop()
+        checks['apps'] = (not problem,problem or 'KWin connected',problem)
+    if settings.get('quiet'):
         try:
             import gi
             gobject = True
         except ImportError:
             gobject = False
         ready = gobject and bool(shutil.which('pactl'))
-        checks['quiet'] = (ready,'quiet mode and app rules',
+        checks['quiet'] = (ready,'quiet mode',
                            'pacman -S python-gobject libpulse')
     fields = {}
     if shutil.which('systemctl'):
-        state = subprocess.run(['systemctl','--user','show',service,'-p','ActiveState,UnitFileState'],
+        state = subprocess.run(['systemctl','--user','show',service,'-p','ActiveState,UnitFileState,NRestarts,Result'],
                                capture_output=True,text=True)
         fields = dict(line.split('=',1) for line in state.stdout.splitlines() if '=' in line)
     running = fields.get('ActiveState') == 'active'
     enabled = fields.get('UnitFileState') == 'enabled'
-    checks['service'] = (running and enabled,f"{fields.get('ActiveState','missing')}, {fields.get('UnitFileState','missing')}",
-                         'systemctl --user enable --now typing-sounds')
+    detail = f"{fields.get('ActiveState','missing')}, {fields.get('UnitFileState','missing')}"
+    if 'NRestarts' in fields:
+        detail += f", automatic restarts {fields['NRestarts']}"
+    if fields.get('Result') not in (None,'success'):
+        detail += ', '+fields['Result']
+    checks['service'] = (running and enabled,detail,'systemctl --user enable --now typing-sounds')
     good = all(ok for ok,_,_ in checks.values())
     if arg == '--json':
         print(json.dumps({'ok':good,'missing':empty,
@@ -938,6 +1073,8 @@ def complete(args):
         case ['layout']:
             options = ['reset','us','fr','de','es','it','pt','br','nl','be','ch','no','dk','se','fi',
                        'pl','cz','sk','hu','ro','bg','gr','tr','ru','ua','il','jp','kr','ca']
+        case ['update']:
+            options = ['--check','--latest']
         case ['mouse']:
             options = ['on','off','device']
         case ['stats']:
@@ -1053,7 +1190,7 @@ def listing(expanded=False):
     print('  speed     1–4 presets   ↑↓ adjust   +/- preview volume')
     controls = ['test [sound]','test --text "hi"','fav [sound]','random','volume 70','pitch 1.2',
                 'mix red 70 cat 30','release on','app konsole red','bind enter boom','unbind enter',
-                'mute / unmute / off','import <folder>','export [file]','doctor','update [dir]','uninstall',
+                'mute / unmute / off','import <folder>','export [file]','doctor','update [--check|--latest|dir]','uninstall',
                 'record <name>','delete <name>','device','device <n> <pack>','device auto','quiet on/off','stats --graph',
                 'bench [seconds]','setup',
                 'layout [code]','mouse on/off','pack list','pack export <name>','pack install <thing>',
@@ -1063,7 +1200,7 @@ def listing(expanded=False):
         print(''.join('  '+paint('yap ','2')+cmd.ljust(width//cols-6) for cmd in controls[i:i+cols]).rstrip())
 
 
-def meta(folder):
+def meta(folder,title=None):
     path = folder/'pack.json'
     data = {}
     if path.is_file():
@@ -1079,14 +1216,18 @@ def meta(folder):
     except (TypeError, ValueError):
         gain = 1.0
     return {'name': str(data.get('name') or folder.name), 'declared': str(data.get('name') or ''),
-            'title': str(data.get('title') or folder.name),
+            'title': str(data.get('title') or data.get('name') or title or folder.name),
+            'homepage': str(data.get('homepage') or ''),
             'author': str(data.get('author') or ''),
             'description': str(data.get('description') or ''), 'license': str(data.get('license') or ''),
             'gain': gain, 'keyed': bool(data.get('keyed')),
             'version': str(data.get('version') or '1.0.0')}
 
-def manifest(name):
-    return meta(root/name)
+def manifest(name,count=None):
+    info = meta(root/name)
+    if name=='animalese' or (name in styles and count==29):
+        info['keyed'] = True
+    return info
 
 def layoutname():
     chosen = settings.get('layout')
@@ -1151,10 +1292,11 @@ def keymap(name=None,variant=None):
 def mousepath():
     chosen = settings.get('mouse_device')
     if chosen:
-        return chosen
-    for path in sorted(Path('/dev/input/by-path').glob('*-event-mouse')):
-        if os.access(path,os.R_OK):
-            return str(path)
+        return chosen if os.access(chosen,os.R_OK) else None
+    for folder in ('by-path','by-id'):
+        for path in sorted((Path('/dev/input')/folder).glob('*-event-mouse')):
+            if os.access(path,os.R_OK):
+                return str(path)
     return None
 
 def choices():
@@ -1171,7 +1313,8 @@ def category(name):
 
 def pick(current):
     import random
-    return random.choice([name for name in names if name!=current and name!='moan' and name not in variants])
+    pool = [name for name in names if name!=current and name!='moan' and shelf(name)]
+    return random.choice([name for name in pool if name not in variants] or pool or [current])
 
 def favorite(name,action='toggle'):
     require(name in choices(),'unknown sound')
@@ -1183,58 +1326,183 @@ def favorite(name,action='toggle'):
         favorites.append(name)
     save(False)
 
+@contextmanager
+def output(dest):
+    require(not dest.exists(),f'{dest} already exists, choose another name')
+    with tempfile.NamedTemporaryFile(dir=dest.parent) as stage:
+        yield stage
+        stage.flush()
+        os.link(stage.name,dest)
+
 def export(path=None):
     import zipfile
     import datetime
     require((root/'voice').is_file(),'pick a pack first, yap red, then export')
     dest = Path(path).expanduser() if path else Path.cwd()/datetime.datetime.now().strftime('yap-%Y%m%d-%H%M%S.zip')
-    stage = dest.with_name(dest.name+'.part')
-    try:
-        with zipfile.ZipFile(stage,'x',zipfile.ZIP_DEFLATED) as archive:
+    with output(dest) as stage:
+        with zipfile.ZipFile(stage,'w',zipfile.ZIP_DEFLATED) as archive:
             archive.writestr('settings.json',json.dumps(settings,indent=2))
             archive.write(root/'voice','voice')
             for name in custom:
-                for clip in (root/name).glob('*.wav'):
-                    if clip.is_symlink() or not clip.resolve().is_relative_to(root.resolve()):
-                        continue
-                    archive.write(clip,clip.relative_to(root))
-        stage.replace(dest)
-    finally:
-        stage.unlink(missing_ok=True)
+                folder = root/name
+                for item in [folder/'pack.json',*folder.glob('*.wav')]:
+                    if item.is_file() and not item.is_symlink() and item.resolve().is_relative_to(root.resolve()):
+                        archive.write(item,item.relative_to(root))
     print(dest.resolve())
 
-def update(source=None):
+def latest(check,stage):
     import hashlib
-    import shlex
-    if source is None and engine == prefix/'lib/yap/typing':
-        sys.exit('this install updates with pacman, not yap update')
-    src = Path(source).expanduser().resolve() if source else root
-    cli = Path(shutil.which('yap') or shutil.which('typing') or sys.argv[0]).resolve()
-    script = src/'yap' if source else cli
-    require(script.is_file() and (src/'typing.c').is_file(),'expected a source folder containing yap and typing.c')
-    if source:
-        require(sys.stdin.isatty(),'run yap update <dir> in a terminal')
-        for name in ('yap','typing.c'):
-            print(f'{name} sha256 {hashlib.sha256((src/name).read_bytes()).hexdigest()[:16]}')
-        if input('replace the running cli and engine with these? type yes: ')!='yes':
-            return
-    compile(script.read_text(),'yap','exec')
-    flags = subprocess.check_output(['pkg-config','--cflags','--libs','libpipewire-0.3','sndfile'],text=True)
+    import io
+    import tarfile
+    import urllib.error
+    import urllib.request
+    repo = 'realcgcristi/yap'
+    def fetch(url,limit):
+        with urllib.request.urlopen(url,timeout=10) as response:
+            require(response.url.startswith('https://'),'expected an https download')
+            data = response.read(limit+1)
+            require(len(data)<=limit,'release download too large')
+            return data
+    try:
+        info = json.loads(fetch(f'https://api.github.com/repos/{repo}/releases/latest',1024*1024))
+        tag = info['tag_name']
+        require(re.fullmatch(r'v[0-9]+\.[0-9]+\.[0-9]+',tag),'unexpected release tag')
+        if tuple(map(int,tag[1:].split('.'))) <= tuple(map(int,version.split('.'))):
+            print(f'yap {version} is up to date')
+            return False
+        if check:
+            hint = 'update with your package manager' if packaged() else 'run yap update --latest'
+            print(f'yap {tag} available (installed {version}), {hint}')
+            return False
+        name = f'yap-{tag[1:]}'
+        asset = next((a for a in info['assets'] if a['name']==name+'.tar.gz'),None)
+        require(asset and re.fullmatch('sha256:[a-f0-9]{64}',asset.get('digest') or ''),
+                'no release archive with a sha256 digest')
+        require(sys.stdin.isatty(),'run yap update --latest in a terminal')
+        if input(f'build and install yap {tag} from github? type yes: ')!='yes':
+            return False
+        data = fetch(f'https://github.com/{repo}/releases/download/{tag}/{name}.tar.gz',32*1024*1024)
+        require('sha256:'+hashlib.sha256(data).hexdigest()==asset['digest'],'release checksum mismatch')
+        with tarfile.open(fileobj=io.BytesIO(data),mode='r:gz') as archive:
+            for path in ('yap','typing.c','ui/main.cpp','ui/Makefile','ui/yap.desktop'):
+                member = archive.getmember(name+'/'+path)
+                require(member.isfile() and 0<member.size<=2*1024*1024,'invalid release file '+path)
+                (stage/path).parent.mkdir(exist_ok=True)
+                (stage/path).write_bytes(archive.extractfile(member).read())
+        require(f"version = '{tag[1:]}'" in (stage/'yap').read_text().splitlines(),'release version mismatch')
+        return True
+    except urllib.error.HTTPError as error:
+        if error.code==404:
+            sys.exit('no public yap release found on github')
+        raise
+    except (ValueError,TypeError,KeyError,AttributeError,tarfile.TarError,EOFError):
+        sys.exit('invalid github release data')
+
+def healthy():
+    invocation = None
+    for delay in (0,.5,1,1.5):
+        time.sleep(delay)
+        status = subprocess.check_output(['systemctl','--user','show',service,'-p',
+                                          'ActiveState,SubState,InvocationID'],text=True,timeout=4)
+        fields = dict(line.split('=',1) for line in status.splitlines() if '=' in line)
+        current = fields.get('InvocationID')
+        if (fields.get('ActiveState')!='active' or fields.get('SubState')!='running'
+                or not current or (invocation and current!=invocation)):
+            sys.exit('the updated player stopped or restarted, rolling back')
+        invocation = current
+
+def update(source=None):
+    if source=='--check':
+        latest(True,None)
+        return
+    require(not packaged(),'this install updates with your package manager')
+    import fcntl
+    with (root/'update.lock').open('a') as lock:
+        try:
+            fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        except BlockingIOError:
+            sys.exit('another yap update is running')
+        rebuild(source)
+
+def rebuild(source):
+    import hashlib
+    cli = here_bin()
+    ui = cli.with_name('yap-ui')
     with tempfile.TemporaryDirectory(dir=root) as tmp:
-        binary = Path(tmp)/'typing'
-        subprocess.run(['cc','-O2','-Wall','-Wextra','-Werror',str(src/'typing.c'),'-o',str(binary),
-                        *shlex.split(flags),'-lm'],check=True)
+        stage = Path(tmp)
+        if source=='--latest':
+            if not latest(False,stage):
+                return
+        else:
+            src = Path(source).expanduser().resolve() if source else root
+            require((src/'typing.c').is_file() and (not source or (src/'yap').is_file()),
+                    'expected a source folder containing yap and typing.c')
+            files = ['typing.c']
+            if source:
+                files.append('yap')
+                if ui.is_file():
+                    files.extend(['ui/Makefile','ui/main.cpp','ui/yap.desktop'])
+            for path in files:
+                (stage/path).parent.mkdir(exist_ok=True)
+                shutil.copyfile(src/path,stage/path)
+            if source:
+                require(sys.stdin.isatty(),'run yap update <dir> in a terminal')
+                sums = src/'SHA256SUMS'
+                if sums.is_file():
+                    lines = sums.read_text().splitlines()
+                    for path in files:
+                        digest = hashlib.sha256((stage/path).read_bytes()).hexdigest()
+                        require(f'{digest}  {path}' in lines,'checksum missing or incorrect for '+path)
+                else:
+                    print('no SHA256SUMS, only continue if you trust this local source')
+                if input(f'build and install from {src}? type yes: ')!='yes':
+                    return
         if source:
-            for dest,new in [(root/'typing.c',src/'typing.c'),(cli,script),(root/'yap.zsh',src/'yap.zsh')]:
-                if new.is_file():
-                    stage = dest.with_suffix('.next')
-                    shutil.copyfile(new,stage)
-                    stage.chmod(0o755 if dest==cli else 0o644)
-                    stage.replace(dest)
-        binary.replace(root/'typing')
-    if active():
-        system('restart')
-    print('updated from '+str(src) if source else 'rebuilt installed sources. use yap update DIR for a newer local version.')
+            compile((stage/'yap').read_text(),'yap','exec')
+        flags = subprocess.check_output(['pkg-config','--cflags','--libs','libpipewire-0.3','sndfile'],text=True)
+        binary = stage/'typing'
+        subprocess.run(['cc','-O2','-Wall','-Wextra','-Werror',str(stage/'typing.c'),'-o',str(binary),
+                        *shlex.split(flags),'-lm'],check=True)
+        targets = {root/'typing':binary}
+        if source:
+            targets.update({root/'typing.c':stage/'typing.c',cli:stage/'yap'})
+            if ui.is_file():
+                subprocess.run(['make','-C',str(stage/'ui')],check=True)
+                targets[ui] = stage/'ui/yap-ui'
+        def replace(dest,new):
+            if new is None:
+                dest.unlink(missing_ok=True)
+                return
+            with tempfile.NamedTemporaryFile(dir=dest.parent,delete=False) as out:
+                temp = Path(out.name)
+            try:
+                shutil.copyfile(new,temp)
+                temp.chmod(0o644 if dest==root/'typing.c' else 0o755)
+                require(temp.read_bytes()==new.read_bytes(),'copy failed for '+str(dest))
+                temp.replace(dest)
+            finally:
+                temp.unlink(missing_ok=True)
+
+        backups = {}
+        running = active()
+        try:
+            for dest,new in targets.items():
+                old = stage/(dest.name+'.old') if dest.exists() else None
+                if old:
+                    shutil.copy2(dest,old)
+                replace(dest,new)
+                backups[dest] = old
+            if running:
+                system('restart')
+                healthy()
+        except BaseException:
+            for dest,old in backups.items():
+                replace(dest,old)
+            if running and backups:
+                system('restart')
+            raise
+    print('updated yap, reopen the picker if running' if source else 'rebuilt installed engine')
+
 
 def uninstall():
     home = Path.home()
@@ -1256,7 +1524,8 @@ def uninstall():
     system('disable','--now')
     backup = Path(tempfile.mkdtemp(prefix='yap-removed-',dir=root.parent))
     shutil.move(root,backup/root.name)
-    files = ['.config/systemd/user/'+service,'.local/bin/yap','.local/bin/typing',
+    files = ['.config/systemd/user/'+service,'.local/bin/yap','.local/bin/typing','.local/bin/yap-ui',
+             '.local/share/applications/yap.desktop','.local/share/icons/hicolor/64x64/apps/yap.png',
              '.config/fish/completions/yap.fish','.config/fish/completions/typing.fish',
              '.local/share/bash-completion/completions/yap','.local/share/bash-completion/completions/typing']
     for name in files:
@@ -1635,7 +1904,14 @@ def preview(screen, chosen, customText):
     codes = {' ':57,'.':52,',':51,'/':53,'\n':28}
     for start,row in [(2,'1234567890'),(16,'qwertyuiop'),(30,'asdfghjkl'),(44,'zxcvbnm')]:
         codes.update(zip(row,range(start,start+len(row))))
-    options = choices()
+    options = [name for name in names if shelf(name)]
+    require(options,'no sound packs installed')
+    if any(name!='moan' for name in options):
+        options.append('shuffle')
+    if settings.get('mix') and all(shelf(name) for name in settings['mix']):
+        options.append('mix')
+    if chosen not in options:
+        chosen = fallback()
     index = options.index(chosen)
     page = 'auto'
     query = ''
@@ -1683,14 +1959,14 @@ def preview(screen, chosen, customText):
             rows = min(10,h-y-6)
             first = max(0,min(cursor-rows//2,len(found)-rows))
             if not found:
-                put(4,'no matches' if query else 'press f on a sound to favorite it')
+                put(4,'no matches' if query else 'press ctrl-f on a sound to favorite it')
             for pos in range(first,min(len(found),first+rows)):
                 name = found[pos]
                 group = category(name)
                 line = ('★ ' if name in favorites else '  ')+name
                 put(4+pos-first,line.ljust(max(0,width-len(group)))+group,
                     curses.A_REVERSE if pos==cursor else 0)
-            put(5+rows,'↑↓ move   enter preview   f favorite   tab favorites/all   esc back',curses.A_DIM)
+            put(5+rows,'↑↓ move  enter preview  ctrl-f favorite  tab favorites  esc back',curses.A_DIM)
         elif page=='confirm':
             put(3,f'use {label}?',accent)
             put(6,'enter confirm   esc back',curses.A_DIM)
@@ -1771,7 +2047,7 @@ def preview(screen, chosen, customText):
                         elif back:
                             query = query[:-1]
                             cursor = 0
-                        elif k=='f' and found:
+                        elif k=='\x06' and found:
                             favorite(found[cursor])
                             found = matches()
                             cursor = min(cursor,max(0,len(found)-1))
@@ -1865,12 +2141,13 @@ def packjson(args):
         return
     rows = []
     for name in names:
-        info = manifest(name)
+        count = len(list((root/name).glob('*.wav')))
+        info = manifest(name,count)
         rows.append({'name':name,'title':info['title'],'author':info['author'],
                      'description':info['description'],'license':info['license'],'gain':info['gain'],
                      'keyed':info['keyed'],'local':name in custom,'current':name==mode,
                      'favorite':name in favorites,'volume':volumes.get(name,100),
-                     'clips':len(list((root/name).glob('*.wav')))})
+                     'clips':count})
     print(json.dumps(rows))
 
 def audition(name):
@@ -1929,7 +2206,7 @@ def mousecmd(*words):
             settings.pop('mouse_device',None)
         else:
             require(Path(words[1]).exists() and os.access(words[1],os.R_OK),'that device is not readable')
-            settings['mouse_device'] = words[1]
+            settings['mouse_device'] = os.path.abspath(words[1])
         save()
         print('mouse device',mousepath() or 'none')
         return
@@ -1947,11 +2224,11 @@ def mousecmd(*words):
 
 def uitool():
     local = Path.home()/'.local/bin/yap-ui'
-    for candidate in ('yap-ui',str(prefix/'bin/yap-ui'),str(local)):
-        found = shutil.which(candidate) or (candidate if os.access(candidate,os.X_OK) else None)
+    for candidate in (here_bin().with_name('yap-ui'),'yap-ui',prefix/'bin/yap-ui',local):
+        found = shutil.which(str(candidate))
         if found:
             os.execv(found,[found])
-    sys.exit('install the qt frontend, pacman -S yap-typing-qt, or build ui/ with make')
+    sys.exit('install the yap-typing-qt package or run make -C ui install PREFIX="$HOME/.local" from the checkout')
 
 def unpacked(path):
     import tarfile
@@ -1985,6 +2262,7 @@ def unpacked(path):
                 require(sum(item.size for item in items)<=limit,'that pack is too big')
                 for item in items:
                     require(not (item.issym() or item.islnk()),'refusing a pack with links')
+                    require(item.isfile() or item.isdir(),'expected regular files in that pack')
                     safe(item.name,tmp)
                 archive.extractall(tmp)
     except (zipfile.BadZipFile,tarfile.TarError) as problem:
@@ -1993,53 +2271,67 @@ def unpacked(path):
     except BaseException:
         shutil.rmtree(tmp,ignore_errors=True)
         raise
-    inside = [item for item in tmp.iterdir()]
-    folder = next((item for item in inside if item.is_dir() and any(item.glob('*.wav'))),
-                  tmp if any(tmp.glob('*.wav')) else None)
-    if folder is None:
+    inside = list(tmp.iterdir())
+    folder = inside[0] if len(inside)==1 and inside[0].is_dir() else tmp
+    if not any(folder.glob('*.wav')):
         shutil.rmtree(tmp,ignore_errors=True)
-        sys.exit('no wav files in that pack')
+        sys.exit('expected one pack with wav files in that archive')
     return folder,tmp
+
+spdx = {name.lower():name for name in """0BSD AGPL-3.0-only AGPL-3.0-or-later Apache-2.0 Artistic-2.0
+BSD-2-Clause BSD-3-Clause BSD-4-Clause C-UDA-1.0 CC-BY-1.0 CC-BY-2.0 CC-BY-2.5 CC-BY-3.0 CC-BY-4.0
+CC-BY-NC-4.0 CC-BY-NC-ND-4.0 CC-BY-NC-SA-4.0 CC-BY-ND-4.0 CC-BY-SA-1.0 CC-BY-SA-2.0 CC-BY-SA-2.5
+CC-BY-SA-3.0 CC-BY-SA-4.0 CC-PDDC CC0-1.0 CDLA-Permissive-2.0 EPL-2.0 GPL-2.0-only GPL-2.0-or-later
+GPL-3.0-only GPL-3.0-or-later ISC LGPL-2.1-only LGPL-2.1-or-later LGPL-3.0-only LGPL-3.0-or-later MIT
+MIT-0 MPL-2.0 ODC-By-1.0 ODbL-1.0 PDDL-1.0 Unlicense WTFPL Zlib""".split()}
 
 def validate(folder):
     problems = []
+    for item in folder.iterdir():
+        if item.is_symlink() or not item.is_file() or (item.name!='pack.json' and item.suffix!='.wav'):
+            problems.append(f'unexpected file or link, {item.name}')
     clips = sorted(folder.glob('*.wav'))
     if not 1 <= len(clips) <= 256:
         problems.append(f'{len(clips)} wav files, expected 1 to 256')
     frames = 0
     stems = [clip.stem for clip in clips]
-    numbered = sorted(int(stem) for stem in stems if stem.isdigit())
-    if len(numbered) == len(clips):
-        if numbered != list(range(len(clips))):
+    if all(stem.isdecimal() for stem in stems):
+        clips.sort(key=lambda clip:int(clip.stem))
+        if any(int(clip.stem)!=i for i,clip in enumerate(clips)):
             problems.append('clips must run from 0.wav to the last one with no gaps')
-    elif sorted(stems) != [chr(97 + slot) for slot in range(len(clips))]:
-        problems.append('clips must be 0.wav and up, or a.wav and up')
+    elif stems != list('abcdefghijklmnopqrstuvwxyz'):
+        problems.append('clips must be 0.wav and up, or a.wav to z.wav')
     for clip in clips:
-        if clip.is_symlink():
-            problems.append(f'{clip.name} is a symlink')
+        if clip.is_symlink() or not clip.is_file():
             continue
         try:
             with wave.open(str(clip)) as take:
                 rate,channels,width,count = (take.getframerate(),take.getnchannels(),
                                             take.getsampwidth(),take.getnframes())
+                if (rate,channels,width)!=(22050,1,2):
+                    problems.append(f'{clip.name} is {rate}hz {channels}ch {width*8}bit, expected 22050hz mono 16bit')
+                    continue
+                if not 110 <= count <= 16384:
+                    problems.append(f'{clip.name} is {count} frames, expected 110 to 16384')
+                    continue
+                raw = take.readframes(count)
         except (OSError,wave.Error,EOFError) as problem:
             problems.append(f'{clip.name} unreadable, {problem}')
             continue
-        else:
-            with wave.open(str(clip)) as take:
-                peak = max(map(abs,array.array('h',take.readframes(count))),default=0)
+        if len(raw)!=count*2:
+            problems.append(f'{clip.name} is shorter than its header says')
+            continue
+        peak = max(map(abs,array.array('h',raw)),default=0)
+        if peak >= 32767:
+            problems.append(f'{clip.name} hits full scale, it will clip')
         if peak < 263:
             problems.append(f'{clip.name} is silent, peak {peak} of 32767')
-        if (rate,channels,width)!=(22050,1,2):
-            problems.append(f'{clip.name} is {rate}hz {channels}ch {width*8}bit, expected 22050hz mono 16bit')
-        if not int(.005*rate) <= count <= int(2*rate):
-            problems.append(f'{clip.name} is {count/max(1,rate)*1000:.0f}ms, expected 5 to 2000ms')
         frames += count
     if frames > 22050*120:
         problems.append('clips add up to more than two minutes')
     data = {}
     info = folder/'pack.json'
-    if info.exists():
+    if info.is_file() and not info.is_symlink():
         try:
             data = json.loads(info.read_text())
         except (OSError,ValueError) as problem:
@@ -2048,22 +2340,34 @@ def validate(folder):
         if not isinstance(data,dict):
             problems.append('pack.json must be an object')
             data = {}
-        for field in data:
-            if field not in ('name','title','author','description','license','homepage','version','gain','keyed'):
+        for field,value in data.items():
+            if field=='gain':
+                if type(value) not in (int,float) or not .1<=value<=2:
+                    problems.append('pack.json gain must be a number from 0.1 to 2')
+            elif field=='keyed':
+                if not isinstance(value,bool):
+                    problems.append('pack.json keyed must be true or false')
+                elif value and len(clips) not in (26,29):
+                    problems.append('a keyed pack needs 26 or 29 clips')
+            elif field not in ('name','title','author','description','license','homepage','version'):
                 problems.append(f'pack.json has an unknown field, {field}')
-        for field in ('name','title','author','description','license','homepage','version'):
-            if field in data and not isinstance(data[field],str):
+            elif not isinstance(value,str):
                 problems.append(f'pack.json {field} must be text')
-            elif field in data and len(data[field])>200:
-                problems.append(f'pack.json {field} is longer than 200 characters')
-        if 'gain' in data:
-            try:
-                require(.1 <= float(data['gain']) <= 2.0,'')
-            except (TypeError,ValueError):
-                problems.append('pack.json gain must be a number from 0.1 to 2')
-        if 'keyed' in data and not isinstance(data['keyed'],bool):
-            problems.append('pack.json keyed must be true or false')
-    return problems,len(clips)
+            elif any(ord(c)<32 for c in value):
+                problems.append(f'pack.json {field} has control characters')
+            elif field=='name' and not re.fullmatch('[a-z0-9][a-z0-9-]{0,59}',value):
+                problems.append('pack.json name must be lowercase letters, digits and hyphens')
+            elif field=='version' and not re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9a-z.-]+)?(?:\+[0-9a-z.-]+)?',value):
+                problems.append('pack.json version must look like 1.0.0')
+            elif field=='license' and value.lower() not in spdx:
+                problems.append('pack.json license must be an spdx id, see PACKS.md')
+            elif field=='homepage' and not value.startswith(('https://','http://')):
+                problems.append('pack.json homepage must be a link')
+            elif field in ('title','author') and not 1<=len(value)<=80:
+                problems.append(f'pack.json {field} is 1 to 80 characters')
+            elif field=='description' and not 1<=len(value)<=200:
+                problems.append('pack.json description is 1 to 200 characters')
+    return problems,clips
 
 def packlist():
     width = max([len(name) for name in names]+[10])
@@ -2082,8 +2386,8 @@ def packreport(paths):
             problems,clips = validate(folder)
             for problem in problems:
                 print('problem',problem)
-            print('ok' if not problems else 'needs work',Path(path).name if tmp else folder.name,f'{clips} clips')
-            if (folder/'pack.json').exists():
+            print('ok' if not problems else 'needs work',Path(path).name if tmp else folder.name,f'{len(clips)} clips')
+            if not problems and (folder/'pack.json').exists():
                 info = meta(folder)
                 print('title',info['title'])
                 for field in ('author','license','description'):
@@ -2095,21 +2399,26 @@ def packreport(paths):
         bad += bool(problems)
     require(not bad,'that pack would be rejected, fix the problems above')
 
+def checked(folder):
+    problems,clips = validate(folder)
+    require(not problems,'that pack would be rejected:\n  '+'\n  '.join(problems))
+    return clips
+
+def metadata(info,name):
+    data = {**info,'name':name}
+    del data['declared']
+    return json.dumps({k:v for k,v in data.items() if v},indent=2)+'\n'
+
 def packexport(name,path=None):
     import zipfile
     name = sound(name)
     folder = root/name
-    clips = sorted(clip for clip in folder.glob('*.wav') if not clip.is_symlink())
-    require(clips,'that pack has no clips')
-    info = manifest(name)
+    clips = checked(folder)
+    info = manifest(name,len(clips))
     dest = Path(path).expanduser() if path else Path.cwd()/(name+'.yap')
     require(dest.suffix in ('.yap','.zip'),'use a .yap or .zip file name')
-    data = {'name':name,'title':info['title'],'author':info['author'],'description':info['description'],
-            'license':info['license'],'version':info['version'],'gain':info['gain']}
-    if info['keyed']:
-        data['keyed'] = True
-    with zipfile.ZipFile(dest,'x',zipfile.ZIP_DEFLATED) as archive:
-        archive.writestr('pack.json',json.dumps({k:v for k,v in data.items() if v},indent=2)+'\n')
+    with output(dest) as stage, zipfile.ZipFile(stage,'w',zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr('pack.json',metadata(info,name))
         for clip in clips:
             archive.write(clip,clip.name)
     print(dest.resolve())
@@ -2118,6 +2427,7 @@ def packinstall(source):
     import urllib.parse
     import urllib.request
     keep = None
+    title = Path(urllib.parse.urlparse(source).path).stem.removesuffix('.tar')
     if re.match(r'https?://',source):
         suffix = Path(urllib.parse.urlparse(source).path).suffix.lower()
         require(suffix in ('.yap','.zip','.tar','.tgz','.gz'),
@@ -2144,25 +2454,20 @@ def packinstall(source):
     folder = tmp = None
     try:
         folder,tmp = unpacked(source)
-        problems,clips = validate(folder)
-        require(not problems,'that pack would be rejected:\n  '+'\n  '.join(problems))
-        info = meta(folder)
-        name = re.sub('[^a-z0-9]+','-',(info['declared'] or info['title'] or folder.name).lower()).strip('-')
+        clips = checked(folder)
+        info = meta(folder,title if folder==tmp else None)
+        name = info['declared'] or re.sub('[^a-z0-9]+','-',info['title'].lower()).strip('-')
         require(0<len(name)<=60,'pick a better pack title, this one has no usable name')
         require(not name.startswith(('mx-','cherry-mx-')),'that name is reserved')
         require(name not in commands and name not in aliases,'that name collides with a yap command')
         require(not (root/name).exists() and name not in names,
                 f'a sound called {name} is already installed, remove it with yap delete {name}')
-        staged = Path(tempfile.mkdtemp(dir=root))
-        for count,clip in enumerate(sorted(folder.glob('*.wav'))):
-            shutil.copyfile(clip,staged/f'{count}.wav')
-        data = {'name':name,'title':info['title'],'author':info['author'],'description':info['description'],
-                'license':info['license'],'version':info['version'],'gain':info['gain']}
-        if info['keyed']:
-            data['keyed'] = True
-        if any(data.values()):
-            (staged/'pack.json').write_text(json.dumps({k:v for k,v in data.items() if v},indent=2)+'\n')
-        staged.rename(root/name)
+        with tempfile.TemporaryDirectory(dir=root) as work:
+            staged = Path(work)
+            for count,clip in enumerate(clips):
+                shutil.copyfile(clip,staged/f'{count}.wav')
+            (staged/'pack.json').write_text(metadata(info,name))
+            staged.rename(root/name)
     finally:
         if tmp:
             shutil.rmtree(tmp,ignore_errors=True)
@@ -2172,9 +2477,11 @@ def packinstall(source):
         custom.append(name)
         names.append(name)
     save()
-    print(f'installed {name} with {clips} clips, use yap {name}')
+    print(f'installed {name} with {len(clips)} clips, use yap {name}')
 
 def gitusername():
+    if not shutil.which('git'):
+        return ''
     result = subprocess.run(['git','config','user.name'],capture_output=True,text=True)
     return result.stdout.strip() if result.returncode==0 else ''
 
@@ -2202,22 +2509,21 @@ def editpr(title,body):
     return lines[0].lstrip('#').strip() or title,'\n'.join(lines[1:]).strip()
 
 def packsubmit(name,flag=''):
-    import textwrap
     name = sound(name)
     require(flag in ('','--dry-run'),'use yap pack submit <name> [--dry-run]')
     dry = flag=='--dry-run'
     folder = root/name
-    clips = sorted(clip for clip in folder.glob('*.wav') if not clip.is_symlink())
-    require(clips,'that pack has no clips')
+    clips = checked(folder)
     require(sys.stdin.isatty() or dry,'run yap pack submit in a terminal')
     repo = settings.get('packs_repo') or 'realcgcristi/yap'
     slug = re.sub('[^a-z0-9]+','-',name.lower()).strip('-')
-    info = manifest(name)
+    info = manifest(name,len(clips))
     author = info['author'] or gitusername() or 'anon'
     description = info['description'] or ('' if dry else input('one line about the pack: ').strip())
     require(description,'a registry pack needs a description, add one to pack.json')
     title = f'pack: {info["title"]}'
-    license = info['license'] or 'MIT'
+    license = spdx[info['license'].lower() or 'mit']
+    info.update(author=author,license=license,description=description)
     facts = [f'- pack: {slug}',f'- author: {author}',f'- clips: {len(clips)}',f'- license: {license}']
     facts = ['- '+description]+facts
     body = '\n'.join(['adds a new pack to the registry.']+['']+facts+['',
@@ -2256,11 +2562,7 @@ def packsubmit(name,flag=''):
         target.mkdir(parents=True)
         for clip in clips:
             shutil.copyfile(clip,target/clip.name)
-        data = {'name':slug,'title':info['title'],'author':author,'license':license,
-                'description':description,'version':info['version'],'gain':info['gain']}
-        if info['keyed']:
-            data['keyed'] = True
-        (target/'pack.json').write_text(json.dumps({k:v for k,v in data.items() if v},indent=2)+'\n')
+        (target/'pack.json').write_text(metadata(info,slug))
         branch = 'pack/'+slug
         gitrun(['checkout','-b',branch],tree)
         gitrun(['add','packages/'+slug],tree)
@@ -2304,7 +2606,7 @@ def main(args):
             picked = test(words)
             if picked:
                 mode = picked
-                select()
+                select(preview=True)
         case ['device',*args] if len(args)<=2:
             device(*args)
         case ['quiet',*args] if len(args)<=1:
@@ -2376,7 +2678,8 @@ def main(args):
             if value=='off':
                 apps.pop(app,None)
             else:
-                require(subprocess.run(['qdbus6','org.kde.KWin','/Scripting'],stdout=subprocess.DEVNULL).returncode==0,'KWin required')
+                problem = desktop()
+                require(not problem,problem)
                 apps[app] = sound(value)
             save()
             print(app,apps.get(app,'off'))
@@ -2447,8 +2750,6 @@ def main(args):
                 live = target=='master' and control(252,int(n))
                 save(not live)
             print(f'{target} {volumes.get(target,100)}%')
-        case ['typewriter']:
-            sys.exit('use yap typewriter <style>, styles are in yap list variants')
         case ['typewriter',style]:
             mode = sound(style)
             require(mode in styles,'see yap list for switch styles')
@@ -2459,14 +2760,17 @@ def main(args):
         case _:
             sys.exit('see yap help')
 
-def select():
+def select(preview=False):
     plan()
-    tmp = root/'voice.new'
-    tmp.write_text(f'YAP_MODE={mode}\n')
-    tmp.replace(root/'voice')
+    voice = root/'voice'
+    value = f'YAP_MODE={mode}\n'
+    unchanged = preview and voice.is_file() and voice.read_bytes()==value.encode()
+    if not unchanged:
+        write(voice,value)
     if subprocess.run(['systemctl','--user','is-enabled','--quiet',service]).returncode:
         system('enable')
-    system('restart')
+    if not unchanged or not active():
+        system('restart')
     print(mode)
 
 try:
