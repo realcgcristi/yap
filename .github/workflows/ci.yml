@@ -32,7 +32,7 @@ jobs:
       - name: tests
         run: python3 -m unittest discover -s tests -v
   portable:
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4

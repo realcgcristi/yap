@@ -36,7 +36,7 @@ chmod +x yap-linux-x86_64
 
 preview sounds without keyboard access. press enter twice to play system-wide until ctrl-c. if your keyboard is locked, run `./yap-linux-x86_64 setup` to grant access, then reopen the picker. [how yap handles input](#privacy)
 
-the file includes the engine and packs. it needs python 3.10+ with curses, pipewire and libsndfile. it keeps its files in `~/.local/share/yap-portable`. for autostart, the full cli or the qt app, install below.
+the file includes the engine and packs. it needs python 3.10+ with curses, pipewire 0.3.50+ and libsndfile. it keeps its files in `~/.local/share/yap-portable`. for autostart, the full cli or the qt app, install below.
 
 ### install for daily use
 
