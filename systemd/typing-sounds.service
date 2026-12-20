@@ -6,7 +6,7 @@ After=pipewire.service
 ExecStart=%h/.local/bin/yap --play
 Environment=YAP_HOME=%h/.local/share/typing-sounds
 Restart=on-failure
-RestartSec=1
+RestartSec=3
 NoNewPrivileges=yes
 PrivateTmp=yes
 PrivateNetwork=yes

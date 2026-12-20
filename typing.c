@@ -4,8 +4,10 @@
 #include <sys/file.h>
 #include <dirent.h>
 #include <fcntl.h>
+#include <glob.h>
 #include <linux/input.h>
 #include <math.h>
+#include <signal.h>
 #include <pipewire/pipewire.h>
 #include <sndfile.h>
 #include <stdio.h>
@@ -15,11 +17,12 @@
 #include <sys/stat.h>
 #include <time.h>
 #include <spa/param/audio/format-utils.h>
+#include <spa/utils/ringbuffer.h>
 #include <sys/ioctl.h>
 #include <unistd.h>
 
 struct clip { float data[16385]; int start, end; };
-struct kbd { int fd, misses; struct spa_source *source; char path[PATH_MAX]; char key[80]; struct pack *pack; };
+struct kbd { int fd, misses; struct spa_source *source; char path[PATH_MAX]; struct pack *pack; };
 struct ctl { int expect, fd; struct spa_source *source; dev_t dev; ino_t ino; };
 struct voice { struct clip *clip; double pos, step; float gain; };
 struct bag { unsigned remaining; int last; };
@@ -43,16 +46,10 @@ static _Atomic int pitchpct = 100;
 static int nkbds, tracing;
 static struct bag modes = {0,-1};
 
-enum { keyshift = 0, packshift = 10, timeshift = 19 };
-
-static uint64_t event(int code, int pack, int64_t micros) {
-    int64_t when = micros/1000;
-    return ((uint64_t)when << timeshift) | ((uint64_t)(pack & 511) << packshift) | (uint64_t)(code & 1023);
-}
-
-static int64_t stampof(uint64_t ev) {
-    return (int64_t)(ev >> timeshift);
-}
+enum { layers = 4, chord = 16, capacity = 64 };
+struct stroke { int key, down; struct pack *pack; int64_t stamp, seen; };
+static struct spa_ringbuffer pending;
+static struct stroke strokes[capacity];
 
 static unsigned roll(void);
 
@@ -72,8 +69,8 @@ static int draw(struct bag *bag, int size) {
     return i;
 }
 
-enum { layers = 4 };
-static struct voice current[layers], tail[layers], up;
+static struct voice current[chord*layers], tail[chord*layers], up[chord];
+static int voices, tails, lifts;
 static float weights[layers];
 static int mixed, lockfd;
 static struct pack *release, *mousepack;
@@ -84,36 +81,58 @@ static char statday[16];
 static unsigned long dayhits;
 static _Atomic int focus, quiet, volume = 100;
 static unsigned long hits;
+static int dirty;
 static const char *statfile;
 static FILE *bench;
 static int benchmark, benchmarked;
-static _Atomic long long arrived, hit;
 static void input(void *data, int fd, uint32_t mask);
 static void app(void *data, int fd, uint32_t mask);
 static void drop(struct kbd *k);
 static void openctl(void);
 
-static void flush(void) {
-    if (!statfile) return;
-    char path[512], today[16];
-    time_t now = time(NULL);
-    struct tm stamp;
-    localtime_r(&now,&stamp);
-    strftime(today,sizeof today,"%Y-%m-%d",&stamp);
-    if (!statday[0]) snprintf(statday,sizeof statday,"%s",today);
-    if (strcmp(statday,today)) {
-        snprintf(path,sizeof path,"%s.days",statfile);
-        FILE *days = fopen(path,"a");
-        if (days) { fprintf(days,"%s %lu\n",statday,dayhits); fclose(days); }
-        snprintf(statday,sizeof statday,"%s",today);
-        dayhits = 1;
+static int persist(const char *suffix, const char *date, unsigned long value) {
+    char path[PATH_MAX], tmp[PATH_MAX+5];
+    if (snprintf(path,sizeof path,"%s%s",statfile,suffix) >= (int)sizeof path) return -1;
+    snprintf(tmp,sizeof tmp,"%s.new",path);
+    FILE *file = fopen(tmp,"w");
+    if (!file) return -1;
+    int written = fprintf(file,"%s%s%lu\n",date,*date ? " " : "",value);
+    if (fclose(file) || written < 0 || rename(tmp,path)) {
+        unlink(tmp);
+        return -1;
     }
-    snprintf(path,sizeof path,"%s.new",statfile);
-    FILE *file = fopen(path,"w");
-    if (file) { fprintf(file,"%lu\n",hits); fclose(file); rename(path,statfile); }
-    snprintf(path,sizeof path,"%s.day",statfile);
-    file = fopen(path,"w");
-    if (file) { fprintf(file,"%s %lu\n",today,dayhits); fclose(file); }
+    return 0;
+}
+
+static void flush(void) {
+    if (!dirty) return;
+    if (!persist("","",hits) && !persist(".day",statday,dayhits)) dirty = 0;
+}
+
+static void tally(void) {
+    static time_t last;
+    time_t now = time(NULL);
+    int changed = 0;
+    if (last != now) {
+        char today[16];
+        struct tm stamp;
+        localtime_r(&now,&stamp);
+        strftime(today,sizeof today,"%Y-%m-%d",&stamp);
+        if (statday[0] && strcmp(statday,today)) {
+            char path[PATH_MAX];
+            snprintf(path,sizeof path,"%s.days",statfile);
+            FILE *days = fopen(path,"a");
+            if (days) { fprintf(days,"%s %lu\n",statday,dayhits); fclose(days); }
+            dayhits = 0;
+            changed = 1;
+        }
+        snprintf(statday,sizeof statday,"%s",today);
+        last = now;
+    }
+    hits++;
+    dayhits++;
+    dirty = 1;
+    if (changed || hits % 16 == 0) flush();
 }
 
 static void parsemap(const char *spec) {
@@ -126,7 +145,6 @@ static void parsemap(const char *spec) {
         if (spec) spec++;
     }
 }
-static _Atomic uint64_t lifted;
 static struct pw_stream *stream;
 static struct pw_main_loop *loop;
 static const char keys[KEY_MAX+1] = {
@@ -211,7 +229,6 @@ static int64_t micros(void) {
     return t.tv_sec*1000000 + t.tv_nsec/1000;
 }
 
-static _Atomic uint64_t latest;
 static unsigned seed;
 
 static unsigned roll(void) {
@@ -268,13 +285,13 @@ static int iskbd(int fd) {
 static int adddevice(const char *path) {
     char real[PATH_MAX];
     if (!realpath(path,real)) return -1;
-    for (int i=0; i<nkbds; i++) if (kbds[i].path[0] && !strcmp(kbds[i].path,real)) return 0;
     int slot = nkbds;
-    if (slot >= (int)(sizeof kbds/sizeof kbds[0])) {
-        slot = -1;
-        for (int i=0; i<nkbds; i++) if (kbds[i].fd < 0) { slot = i; break; }
-        if (slot < 0) return -1;
+    for (int i=0; i<nkbds; i++) {
+        if (kbds[i].fd >= 0) {
+            if (!strcmp(kbds[i].path,real)) return 0;
+        } else if (slot == nkbds) slot = i;
     }
+    if (slot >= (int)(sizeof kbds/sizeof kbds[0])) return -1;
     int fd = open(real,O_RDONLY|O_NONBLOCK|O_CLOEXEC);
     if (fd < 0) return -1;
     if (!iskbd(fd)) { close(fd); return -1; }
@@ -284,8 +301,9 @@ static int adddevice(const char *path) {
     k->fd = fd;
     k->misses = 0;
     snprintf(k->path,sizeof k->path,"%s",real);
-    devkey(fd,k->key,sizeof k->key);
-    k->pack = mapped(k->key);
+    char key[80];
+    devkey(fd,key,sizeof key);
+    k->pack = mapped(key);
     if (slot == nkbds) nkbds++;
     if (watch(k)) { close(fd); k->fd = -1; return -1; }
     return 0;
@@ -296,7 +314,10 @@ static void drop(struct kbd *k) {
     if (k->fd >= 0) { close(k->fd); k->fd = -1; }
 }
 
+static void mouse(void);
+
 static void scan(void) {
+    mouse();
     if (restrictpath) { adddevice(restrictpath); return; }
     DIR *dir = opendir("/dev/input");
     if (!dir) return;
@@ -313,36 +334,23 @@ static void scan(void) {
 static void rescan(void *data, uint64_t ticks) {
     (void)data;
     (void)ticks;
-    int dead = 0;
-    for (int i=0; i<nkbds; i++) {
-        struct kbd *k = &kbds[i];
-        if (k->fd >= 0 || !k->path[0]) continue;
-        if (++k->misses > 40) { k->path[0] = 0; k->key[0] = 0; continue; }
-        int fd = open(k->path,O_RDONLY|O_NONBLOCK|O_CLOEXEC);
-        if (fd < 0) continue;
-        char key[80];
-        devkey(fd,key,sizeof key);
-        if (!iskbd(fd) || strcmp(key,k->key)) { close(fd); continue; }
-        int clockId = CLOCK_MONOTONIC;
-        ioctl(fd,EVIOCSCLOCKID,&clockId);
-        k->fd = fd;
-        k->pack = mapped(k->key);
-        if (watch(k)) { close(fd); k->fd = -1; }
-        else k->misses = 0;
-    }
-    for (int i=0; i<nkbds; i++) if (kbds[i].fd < 0 && kbds[i].path[0]) dead = 1;
+    flush();
+    scan();
+    int dead = !nkbds || (mousepack && !mousesource);
+    for (int i=0; i<nkbds; i++)
+        if (kbds[i].fd < 0 && kbds[i].misses < 40) { kbds[i].misses++; dead = 1; }
     openctl();
     if (rescan_timer) {
         struct timespec wait = {.tv_sec = dead ? 3 : 5, .tv_nsec = 0};
         pw_loop_update_timer(loop_,rescan_timer,&wait,&wait,false);
     }
-    scan();
 }
 
 static void unhook(void) {
     if (!mousesource) return;
     pw_loop_destroy_source(loop_,mousesource);
     mousesource = NULL;
+    atomic_store(&pendingclick,-1);
 }
 
 static void mousedev(void *data, int fd, uint32_t mask) {
@@ -366,6 +374,37 @@ static void mousedev(void *data, int fd, uint32_t mask) {
     if (slot >= 0) atomic_store(&pendingclick,slot);
 }
 
+static void attach(const char *path) {
+    int fd = open(path,O_RDONLY|O_NONBLOCK|O_CLOEXEC);
+    if (fd < 0) return;
+    unsigned char bits[KEY_MAX/8+1] = {0};
+    if (ioctl(fd,EVIOCGBIT(EV_KEY,sizeof bits),bits) >= 0 &&
+        (bits[BTN_LEFT/8] & (1 << (BTN_LEFT%8))))
+        mousesource = pw_loop_add_io(loop_,fd,SPA_IO_IN,true,mousedev,NULL);
+    if (!mousesource) close(fd);
+}
+
+static void mouse(void) {
+    if (!mousepack || mousesource) return;
+    const char *path = getenv("YAP_MOUSE");
+    if (!path || !*path) return;
+    if (strcmp(path,"auto")) { attach(path); return; }
+    const char *patterns[] = {"/dev/input/by-path/*-event-mouse","/dev/input/by-id/*-event-mouse"};
+    for (size_t i=0; i<sizeof patterns/sizeof *patterns && !mousesource; i++) {
+        glob_t paths = {0};
+        if (!glob(patterns[i],0,NULL,&paths))
+            for (size_t j=0; j<paths.gl_pathc && !mousesource; j++) attach(paths.gl_pathv[j]);
+        globfree(&paths);
+    }
+}
+
+static void submit(int key, int down, struct pack *pack, int64_t stamp) {
+    uint32_t index;
+    if (spa_ringbuffer_get_write_index(&pending,&index) >= capacity) return;
+    strokes[index%capacity] = (struct stroke){key,down,pack,stamp,benchmark ? micros() : 0};
+    spa_ringbuffer_write_update(&pending,index+1);
+}
+
 static void input(void *data, int fd, uint32_t mask) {
     struct kbd *k = data;
     if (mask & (SPA_IO_ERR | SPA_IO_HUP)) { drop(k); return; }
@@ -378,23 +417,13 @@ static void input(void *data, int fd, uint32_t mask) {
     for (size_t i=0; i<(size_t)n/sizeof events[0]; i++) {
         struct input_event e = events[i];
         if (e.type != EV_KEY || (e.value != 1 && !(release && e.value == 0)) || e.code > KEY_MAX) continue;
-        if (keys[e.code] || bindings[e.code] || (e.code >= KEY_1 && e.code <= KEY_BACKSPACE) ||
+        if (letters[e.code] || keys[e.code] || bindings[e.code] || (e.code >= KEY_1 && e.code <= KEY_BACKSPACE) ||
             e.code == KEY_SPACE || e.code == KEY_ENTER ||
             e.code == KEY_COMMA || e.code == KEY_DOT || e.code == KEY_SLASH ||
             e.code == KEY_LEFTBRACE || e.code == KEY_RIGHTBRACE ||
             (e.code >= KEY_SEMICOLON && e.code <= KEY_GRAVE) || e.code == KEY_BACKSLASH) {
-            uint64_t timestamp = e.time.tv_sec*1000000 + e.time.tv_usec;
-            if (benchmark) {
-                atomic_store(&hit,(long long)micros());
-                atomic_store(&arrived,(long long)timestamp);
-            }
-            int id = k->pack ? (int)(k->pack-packs)+1 : 0;
-            atomic_store(e.value ? &latest : &lifted,event(e.code,id,(int64_t)timestamp));
-            if (statfile) {
-                hits++;
-                dayhits++;
-                if (hits % 16 == 0) flush();
-            }
+            submit(e.code,e.value,k->pack,(int64_t)e.time.tv_sec*1000000+e.time.tv_usec);
+            if (statfile && e.value == 1) tally();
         }
     }
 }
@@ -491,36 +520,37 @@ static void render(void *data) {
     uint32_t frames = d->maxsize/sizeof(float);
     if (b->requested && b->requested < frames) frames = b->requested;
     static int64_t pressed;
-    uint64_t stamp = atomic_exchange(&latest,0);
-    if (benchmark && stamp) {
-        long long when = atomic_exchange(&arrived,0);
-        long long seen = atomic_exchange(&hit,0);
-        long long now = micros();
-        if (when) fprintf(bench,"%lld %lld %lld\n",when,seen,now);
-    }
-    if (stamp) pressed = stampof(stamp);
-    int64_t age = micros()/1000-pressed;
-    static int voices;
-    if (age > 700) voices = 0;
-    if (stamp && age < 30) {
-        int key = stamp & 1023;
-        int id = atomic_load(&focus);
-        int direct = (stamp >> packshift) & 511;
-        struct pack *pack = bindings[key];
-        if (direct > 0 && direct <= total) pack = &packs[direct-1];
-        else if (!pack && id) pack = &packs[id-1];
-        if (!pack && !mixed) pack = &packs[draw(&modes,count)];
-        voices = pack ? 1 : count;
-        if (tracing) fprintf(stderr,"play %s %d\n",pack ? pack->name : "mix",key);
-        for (int j=0; j<layers; j++) {
-            tail[j] = current[j];
-            current[j] = (struct voice){0};
-            if (j<voices) current[j] = pack ? play(pack,key,1) : play(&packs[j],key,weights[j]);
+    uint32_t start;
+    int n = spa_ringbuffer_get_read_index(&pending,&start);
+    int64_t now = micros();
+    if (now-pressed > 700000) voices = tails = 0;
+    int downs = 0, releases = 0;
+    for (int i=0; i<n; i++) {
+        struct stroke *slot = &strokes[(start+i)%capacity];
+        struct stroke e = *slot;
+        *slot = (struct stroke){0};
+        if (i<n-chord || now-e.stamp >= 30000) continue;
+        if (!e.down) {
+            if (!releases++) lifts = 0;
+            if (release) up[lifts++] = play(release,e.key,.45f);
+            continue;
         }
+        if (benchmark) fprintf(bench,"%lld %lld %lld\n",(long long)e.stamp,(long long)e.seen,(long long)now);
+        if (!downs++) {
+            memcpy(tail,current,voices*sizeof *current);
+            tails = voices;
+            voices = 0;
+        }
+        pressed = e.stamp;
+        int id = atomic_load(&focus);
+        struct pack *pack = e.pack ? e.pack : bindings[e.key];
+        if (!pack && id) pack = &packs[id-1];
+        if (!pack && !mixed) pack = &packs[draw(&modes,count)];
+        if (tracing) fprintf(stderr,"play %s %d\n",pack ? pack->name : "mix",e.key);
+        if (pack) current[voices++] = play(pack,e.key,1);
+        else for (int j=0; j<count; j++) current[voices++] = play(&packs[j],e.key,weights[j]);
     }
-    uint64_t lift = atomic_exchange(&lifted,0);
-    if (release && lift && micros()/1000-stampof(lift)<30)
-        up = play(release,lift & 1023,.45f);
+    if (n) spa_ringbuffer_read_update(&pending,start+n);
     int slot = atomic_exchange(&pendingclick,-1);
     if (slot >= 0 && mousepack && slot < mousepack->count) {
         struct clip *c = &mousepack->clips[slot];
@@ -528,15 +558,19 @@ static void render(void *data) {
     }
     float gain = atomic_load(&quiet) ? 0.f : atomic_load(&volume)*.01f;
     for (uint32_t i=0; i<frames; i++) {
-        float value = sample(&up)+sample(&click);
-        for (int j=0; j<voices; j++) {
-            value += sample(&current[j])+sample(&tail[j]);
+        float value = sample(&click);
+        for (int j=0; j<lifts; j++) value += sample(&up[j]);
+        for (int j=0; j<voices; j++) value += sample(&current[j]);
+        for (int j=0; j<tails; j++) {
+            value += sample(&tail[j]);
             tail[j].gain *= .9952f;
             if (tail[j].gain < .00025f) tail[j].clip = NULL;
         }
         float v = value*gain;
         out[i] = v>1.f||v<-1.f ? tanhf(v) : v;
     }
+    while (tails && !tail[tails-1].clip) tails--;
+    while (lifts && up[lifts-1].pos >= up[lifts-1].clip->end) lifts--;
     if (benchmark && !benchmarked) {
         benchmarked = 1;
         fprintf(bench,"# %u\n",frames);
@@ -553,13 +587,21 @@ static void preview(void *data, int fd, uint32_t mask) {
     unsigned char code;
     if (mask & (SPA_IO_ERR | SPA_IO_HUP) || read(fd,&code,1) != 1) exit(0);
     if (code >= 155) { atomic_store(&volume,(code-155)*2); return; }
-    if (code == 0) { atomic_store(&lifted,event(0,0,micros())); return; }
-    atomic_store(&latest,event(code,0,micros()));
+    submit(code,code != 0,NULL,micros());
+}
+
+static void stop(void *data, int signal) {
+    (void)signal;
+    *(int *)data = 0;
+    pw_main_loop_quit(loop);
 }
 
 static void ready(void *data, enum pw_stream_state old, enum pw_stream_state state, const char *error) {
-    (void)old;
-    (void)error;
+    if (state == PW_STREAM_STATE_ERROR || (state == PW_STREAM_STATE_UNCONNECTED && old >= PW_STREAM_STATE_CONNECTING)) {
+        if (error) fprintf(stderr,"pipewire: %s\n",error);
+        pw_main_loop_quit(loop);
+        return;
+    }
     if (data && state == PW_STREAM_STATE_STREAMING) {
         puts("ready");
         fflush(stdout);
@@ -634,7 +676,15 @@ int main(int argc, char **argv) {
     struct pw_loop *l = pw_main_loop_get_loop(loop);
     loop_ = l;
     stdin_ctl.fd = fifo_ctl.fd = -1;
+    int status = 1;
     if (!demo) {
+        if (!pw_loop_add_signal(l,SIGTERM,stop,&status) || !pw_loop_add_signal(l,SIGINT,stop,&status)) return 1;
+        const char *level = getenv("YAP_VOLUME");
+        if (level && *level) {
+            char *end;
+            long percent = strtol(level,&end,10);
+            if (!*end && percent >= 0 && percent <= 100) atomic_store(&volume,percent);
+        }
         lockfd = open(".",O_RDONLY|O_DIRECTORY);
         if (lockfd<0) return 1;
         restrictpath = getenv("YAP_DEVICE");
@@ -652,29 +702,17 @@ int main(int argc, char **argv) {
     if (statfile) {
         FILE *file = fopen(statfile,"r");
         if (file) { if (fscanf(file,"%lu",&hits)!=1) hits = 0; fclose(file); }
-        char path[512], today[16];
-        time_t now = time(NULL);
-        struct tm stamp;
-        localtime_r(&now,&stamp);
-        strftime(today,sizeof today,"%Y-%m-%d",&stamp);
+        char path[PATH_MAX];
         snprintf(path,sizeof path,"%s.day",statfile);
         file = fopen(path,"r");
         if (file) {
             char date[16];
             unsigned long value = 0;
-            if (fscanf(file,"%15s %lu",date,&value)==2 && !strcmp(date,today)) {
+            if (fscanf(file,"%15s %lu",date,&value)==2) {
                 snprintf(statday,sizeof statday,"%s",date);
                 dayhits = value;
             }
             fclose(file);
-        }
-    }
-    const char *mousepath = getenv("YAP_MOUSE");
-    if (!demo && mousepath && *mousepath) {
-        int fd = open(mousepath,O_RDONLY|O_NONBLOCK);
-        if (fd >= 0) {
-            mousesource = pw_loop_add_io(l,fd,SPA_IO_IN,true,mousedev,NULL);
-            if (!mousesource) return 1;
         }
     }
     struct stat stdininfo;
@@ -699,5 +737,6 @@ int main(int argc, char **argv) {
     if (!stream || pw_stream_connect(stream,PW_DIRECTION_OUTPUT,PW_ID_ANY,
         PW_STREAM_FLAG_RT_PROCESS|PW_STREAM_FLAG_AUTOCONNECT|PW_STREAM_FLAG_MAP_BUFFERS,&format,1)<0) return 1;
     pw_main_loop_run(loop);
-    return 1;
+    flush();
+    return status;
 }
