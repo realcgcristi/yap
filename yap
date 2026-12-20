@@ -15,6 +15,7 @@ import tempfile
 import wave
 
 version = '0.5.0'
+portable = os.environ.get('YAP_PORTABLE') == '1'
 root = Path(os.environ.get('YAP_HOME') or Path.home()/'.local/share/typing-sounds')
 prefix = Path(os.environ.get('YAP_PREFIX') or '/usr')
 engine = root/'typing' if (root/'typing').is_file() else prefix/'lib/yap/typing'
@@ -31,6 +32,8 @@ def seed():
         return
     for pack in system_voices.iterdir():
         dest = root/pack.name
+        if portable and dest.is_symlink() and dest.readlink()!=pack:
+            dest.unlink(missing_ok=True)
         if not pack.is_dir() or dest.exists():
             continue
         try:
@@ -186,6 +189,8 @@ def system(*args):
     return subprocess.run(['systemctl','--user',*args,service],check=True)
 
 def active():
+    if portable:
+        return False
     return subprocess.run(['systemctl','--user','is-active','--quiet',service]).returncode == 0
 
 def control(*frames):
@@ -1968,7 +1973,7 @@ def preview(screen, chosen, customText):
                     curses.A_REVERSE if pos==cursor else 0)
             put(5+rows,'↑↓ move  enter preview  ctrl-f favorite  tab favorites  esc back',curses.A_DIM)
         elif page=='confirm':
-            put(3,f'use {label}?',accent)
+            put(3,f'play {label} system-wide until ctrl-c?' if portable else f'use {label}?',accent)
             put(6,'enter confirm   esc back',curses.A_DIM)
         elif page=='live':
             left = max(0,len(typed)-width+6)
@@ -2767,6 +2772,12 @@ def select(preview=False):
     unchanged = preview and voice.is_file() and voice.read_bytes()==value.encode()
     if not unchanged:
         write(voice,value)
+    if portable:
+        require(any(os.access(item['path'],os.R_OK) for item in devicepaths()),
+                'no readable keyboard. run this file with setup to grant input access')
+        print(f'{mode} · playing system-wide, ctrl-c to stop',flush=True)
+        play()
+        return
     if subprocess.run(['systemctl','--user','is-enabled','--quiet',service]).returncode:
         system('enable')
     if not unchanged or not active():

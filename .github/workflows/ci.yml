@@ -31,3 +31,18 @@ jobs:
         run: python3 tools/packcheck.py --strict packages/*/
       - name: tests
         run: python3 -m unittest discover -s tests -v
+  portable:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y libpipewire-0.3-dev libsndfile1-dev
+      - run: tools/portable.sh yap-linux-x86_64
+      - run: |
+          ./yap-linux-x86_64 version
+          python3 -m zipfile -t yap-linux-x86_64
+      - uses: actions/upload-artifact@v4
+        with:
+          name: yap-linux-x86_64
+          path: yap-linux-x86_64
+          if-no-files-found: error
