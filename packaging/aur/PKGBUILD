@@ -15,7 +15,7 @@ optdepends=('ffmpeg: import mp3, ogg and flac packs'
             'linux-api-headers: yap bind and key names'
             'qt6-wayland: yap-ui on a wayland session')
 source=("yap-$pkgver.tar.gz::$url/releases/download/v$pkgver/yap-$pkgver.tar.gz")
-sha256sums=('147c035684c2c98d541e45d3d267bdf74f7b0fcfd9c7a82f2445af3ddc21a12c')
+sha256sums=('86264d63c0a6c0014a5fa214bf0e911e9d16eca205788104d7e3037fba224cb4')
 
 build() {
   cd "$srcdir/yap-$pkgver"
