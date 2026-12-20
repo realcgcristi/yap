@@ -1449,6 +1449,8 @@ static int gui(void) {
 }
 
 static void console(void) {
+    HANDLE out = GetStdHandle(STD_OUTPUT_HANDLE);
+    if (out && out != INVALID_HANDLE_VALUE) return;
     if (!AttachConsole(ATTACH_PARENT_PROCESS)) return;
     freopen("CONOUT$", "w", stdout);
     freopen("CONOUT$", "w", stderr);
