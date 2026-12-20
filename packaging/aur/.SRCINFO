@@ -13,12 +13,11 @@ pkgbase = yap-typing
 	depends = pipewire
 	optdepends = ffmpeg: import mp3, ogg and flac packs
 	optdepends = python-dbus: different sounds per app
-	optdepends = python-gobject: different sounds per app
-	optdepends = qt6-tools: yap app asks kwin over qdbus6
+	optdepends = python-gobject: quiet mode and different sounds per app
 	optdepends = linux-api-headers: yap bind and key names
 	optdepends = qt6-wayland: yap-ui on a wayland session
 	source = yap-0.5.0.tar.gz::https://github.com/realcgcristi/yap/releases/download/v0.5.0/yap-0.5.0.tar.gz
-	sha256sums = 12ef20b9694d2d82c75c9aa46d66c071cd70f4e9adc56ebeba9a2a4fd403432b
+	sha256sums = 0593f953ceb028e8196bbd60ea8d0d5d24c6943f4ead2823d2190a75cd777439
 
 pkgname = yap-typing
 	install = yap-typing.install
