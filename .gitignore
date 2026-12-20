@@ -7,3 +7,4 @@ ui/yap-ui
 ui/*.o
 *.pkg.tar.zst
 plasmoid/*.plasmoid
+build/
