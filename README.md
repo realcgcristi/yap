@@ -20,8 +20,7 @@ yap plays a sound for every key you press.
 switch thocks, animal crossing bleeps, a typewriter, minecraft eating noises, a dial tone for your numbers row. 224 packs, one sound per key press, mixed into a single pipewire stream.
 
 <p align="center">
-  <img src=".github/art/test.png" width="543" alt="yap test with wallhack-k-001 at 120 wpm. the group chat is typing. i fear the worst."><br>
-  <sub><code>yap test</code> · ← → change sound · l type live · enter select</sub>
+  <img src=".github/art/test.png" width="543" alt="yap test with wallhack-k-001 at 120 wpm. the group chat is typing. i fear the worst.">
 </p>
 
 ## install
