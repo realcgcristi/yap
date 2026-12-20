@@ -25,6 +25,21 @@ switch thocks, animal crossing bleeps, a typewriter, minecraft eating noises, a 
 
 ## install
 
+### try it without installing
+
+[download yap for linux x86_64](https://github.com/realcgcristi/yap/releases/download/v0.5.0/yap-linux-x86_64), then run these in your downloads folder.
+
+```sh
+chmod +x yap-linux-x86_64
+./yap-linux-x86_64
+```
+
+preview sounds without keyboard access. press enter twice to play system-wide until ctrl-c. if your keyboard is locked, run `./yap-linux-x86_64 setup` to grant access, then reopen the picker. [how yap handles input](#privacy)
+
+the file includes the engine and packs. it needs python 3.10+ with curses, pipewire and libsndfile. it keeps its files in `~/.local/share/yap-portable`. for autostart, the full cli or the qt app, install below.
+
+### install for daily use
+
 from source on linux, with git, python 3.10+, a c compiler, pkg-config, linux input headers, pipewire and libsndfile development files, and a systemd user session
 
 ```
@@ -42,7 +57,7 @@ install -Dm644 systemd/typing-sounds.service ~/.config/systemd/user/typing-sound
 
 keep `~/.local/bin` in your path after logging back in. for the optional picker install qt6 widgets, make and a c++ compiler, then run `make -C ui install PREFIX="$HOME/.local"`.
 
-once the matching github release is available, users of x86_64 arch, cachyos, endeavour or manjaro can use the recipe from github with git and base-devel installed. no aur account or helper needed.
+users of x86_64 arch, cachyos, endeavour or manjaro can use the recipe from github with git and base-devel installed. no aur account or helper needed.
 
 ```
 git clone https://github.com/realcgcristi/yap
