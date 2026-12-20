@@ -1,15 +1,29 @@
-# yap
+<h1 align="center"><img src=".github/art/yap.webp" alt="yap" width="100%"></h1>
 
-[![license](https://img.shields.io/badge/license-mit-6d5dfc?style=flat-square)](LICENSE)
-[![build](https://github.com/realcgcristi/yap/actions/workflows/ci.yml/badge.svg)](https://github.com/realcgcristi/yap/actions/workflows/ci.yml)
-[![platform](https://img.shields.io/badge/linux-only-6d5dfc?style=flat-square&logo=linux&logoColor=white)](https://github.com/realcgcristi/yap)
-[![made in romania](https://img.shields.io/badge/made_in-romania-002b7f?style=flat-square)](https://github.com/realcgcristi)
+<p align="center">
+  <a href="#install"><img alt="linux" src=".github/art/linux.svg"></a>
+  <a href="#packs"><img alt="224 packs" src=".github/art/packs.svg"></a>
+  <a href="LICENSE"><img alt="MIT code" src=".github/art/mit.svg"></a>
+  <a href="https://github.com/realcgcristi"><img alt="made in romania" src=".github/art/romania.svg"></a>
+</p>
+
+<p align="center">
+  <a href="#install">install</a> ·
+  <a href="#usage">usage</a> ·
+  <a href="#packs">packs</a> ·
+  <a href="#privacy">privacy</a> ·
+  <a href="https://github.com/realcgcristi/yap/actions/workflows/ci.yml">ci</a>
+</p>
 
 yap plays a sound for every key you press.
 
 switch thocks, animal crossing bleeps, a typewriter, minecraft eating noises, a dial tone for your numbers row. 224 packs, one sound per key press, mixed into a single pipewire stream.
 
 it started as "i want the animal crossing voice while i type" and turned into a whole thing: a live typing test, per-app sounds, a recorder that turns your own keyboard into a pack, and packs you can send to other people.
+
+[![yap test with animalese. i ran top. i was not on the list.](.github/art/test.svg)](.github/art/demo.mp3)
+
+**[hear the same line five ways](.github/art/demo.mp3)** · 22 seconds · animalese, wallhack-k-001, villager, gateron red, typewriter
 
 ## what works
 
@@ -180,3 +194,8 @@ if you record your board and want it in the repo, run `yap pack check ~/.local/s
 ## license
 
 the code is MIT, see [LICENSE](LICENSE). the audio includes third-party recordings. some clip sources and license labels are still under review. check the original terms before sharing a pack.
+
+<p align="center">
+  <img src=".github/art/esc.webp" alt="the goose asleep on the escape key" width="190"><br>
+  <sub>yap off</sub>
+</p>

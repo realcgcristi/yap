@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="158" height="32" viewBox="0 0 158 32">
+  <title>made in romania</title>
+  <rect x="1" y="3" width="156" height="29" rx="7" fill="#111c36"/>
+  <rect x="1" y="1" width="156" height="27" rx="6" fill="#fff0c8" stroke="#111c36" stroke-width="2"/>
+  <path fill="#163fa6" d="M9 9h6v12H9z"/><path fill="#ffcd27" d="M15 9h6v12h-6z"/><path fill="#ee4933" d="M21 9h6v12h-6z"/>
+  <text x="34" y="19" font-family="monospace" font-size="12" font-weight="bold" fill="#111c36">made in romania</text>
+</svg>

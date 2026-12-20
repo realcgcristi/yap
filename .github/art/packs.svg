@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="114" height="32" viewBox="0 0 114 32">
+  <title>224 packs</title>
+  <rect x="1" y="3" width="112" height="29" rx="7" fill="#111c36"/>
+  <rect x="1" y="1" width="112" height="27" rx="6" fill="#ffab85" stroke="#111c36" stroke-width="2"/>
+  <path d="M10 13v4m4-8v12m4-15v18m4-13v8m4-6v4" stroke="#111c36" stroke-width="2.3"/>
+  <text x="34" y="19" font-family="monospace" font-size="12" font-weight="bold" fill="#111c36">224 packs</text>
+</svg>
