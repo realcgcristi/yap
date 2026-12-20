@@ -26,8 +26,6 @@ switch thocks, animal crossing bleeps, a typewriter, minecraft eating noises, a 
 
 ## install
 
-for windows, see the [windows port](win/README.md).
-
 from source on linux, with git, python 3.10+, a c compiler, pkg-config, linux input headers, pipewire and libsndfile development files, and a systemd user session
 
 ```
