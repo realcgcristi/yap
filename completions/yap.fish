@@ -30,7 +30,7 @@ complete -c yap -n '__yap_at 2 record' -a '(__yap_complete)'
 complete -c yap -n '__yap_at 2 layout' -a '(__yap_complete)'
 complete -c yap -n '__yap_at 2 mouse' -a '(__yap_complete)'
 complete -c yap -n '__yap_at 2 pack' -a '(__yap_complete)'
-complete -c yap -n '__yap_at 2 update' -F
+complete -c yap -n '__yap_at 2 update' -F -a '(__yap_complete)'
 complete -c yap -n '__yap_at 2 import' -F
 complete -c yap -n '__yap_at 2 ui' -a '(__yap_complete)'
 complete -c yap -n '__yap_at 2 tray' -a '(__yap_complete)'

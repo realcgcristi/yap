@@ -9,7 +9,7 @@ _yap()
         case ${COMP_WORDS[1]} in
             import|update)
                 mapfile -t COMPREPLY < <(compgen -d -- "$cur")
-                return
+                if [[ ${COMP_WORDS[1]} == import ]]; then return; fi
                 ;;
         esac
     fi

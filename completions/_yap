@@ -1,11 +1,11 @@
 #compdef yap
-emulate -L zsh
+setopt localoptions extendedglob
 
 local -a before candidates
 
 before=("${(@)words[2,CURRENT-1]}")
 
-if (( CURRENT == 3 )) && [[ $words[2] == (import|update) ]]; then
+if (( CURRENT == 3 )) && [[ $words[2] == import || ( $words[2] == update && $PREFIX != -* ) ]]; then
     _files -/
     return
 fi
