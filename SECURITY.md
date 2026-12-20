@@ -6,31 +6,34 @@ this file is the answer, plus the commands to check me on it.
 
 ## what yap reads
 
-- all readable keyboard event nodes, read only. the player walks `/dev/input/event*`, keeps the ones that report `a`, `b`, `space` and `enter`, and watches all of them at once. it rescans every three seconds, so a keyboard plugged in later starts working without a restart.
-- optionally one mouse node, off by default. `yap mouse on` points the player at one readable `*-event-mouse` node and it reads three buttons and the wheel direction, nothing else.
+- up to 16 readable keyboard event nodes, read only. the player walks `/dev/input/event*`, keeps the ones that report `a`, `b`, `space` and `enter`, and watches all of them at once. it rescans every three to five seconds. disconnected devices free their slots so another keyboard can reuse the same event path.
+- optionally one mouse node, off by default. `yap mouse on` enables one mouse. auto mode looks for readable `*-event-mouse` nodes in `/dev/input/by-path` then `/dev/input/by-id` and retries after a disconnect. the player receives the event stream and uses three buttons and the wheel direction.
 - device labels from sysfs: the name, and `vendor:product` plus the serial when the kernel exposes one. that is what `yap device` lists.
 - never `/dev/uinput`. there is no code that opens or creates one, nothing injects keys, and event nodes are only ever opened `O_RDONLY`.
 - never the tty. the player opens no terminal and reads no stdin from you. the commands you run by hand do read what you type into them, the way any command does.
 - never the clipboard. no clipboard library is linked, nothing calls `wl-paste` or `xclip`, and there is no code for it in the repo.
-- never window titles. per app sounds use a kwin script that sends the window's resource class or desktop file name, which is the app id, and what reaches the player is one small number on its stdin. this part is plasma only because it needs kwin scripting.
+- never window titles. per app sounds use a kwin script that matches the window's resource class or desktop file name locally. it sends the selected pack number over dbus and the cli passes that number to the player on stdin. this part is plasma only because it needs kwin scripting.
 
-what it works with is a key code and a timestamp. it does not build text: it picks a slot in the pack and plays it. there is no buffer holding what you typed and nothing to hand over if someone demands the last hundred keys.
+the input callback passes key codes, pack selections and timing to the audio callback in memory. up to 64 events can be waiting. each audio block clears the pending events it reads and uses at most the newest 16, dropping events 30 ms old or older. the player does not build text or save a key history.
 
 ## what it stores
 
 all of it is under `$YAP_HOME`, which is `~/.local/share/typing-sounds` unless you move it.
 
-- `settings.json`: volume, pitch, key and app bindings, mix, favorites, the keyboard you picked, and the `vendor:product` of boards you set a pack for. no keystrokes, no timestamps, no window names.
+- `settings.json`: volume, pitch, key and app bindings, mix, favorites, the keyboard you picked, and the `vendor:product` and optional serial of boards you set a pack for. no keystroke history or window titles.
+- `settings.lock` stays in the data folder. it holds no data and coordinates concurrent saves.
 - `voice`: one line, `YAP_MODE=red`, which pack is active.
-- `count`: one number, how many keys you have pressed in total. flushed every 16 keys, so a crash costs at most 15.
+- `count`: one number, how many keys you have pressed in total. pending counts are flushed every 16 presses, on periodic rescans and on clean shutdown.
 - `count.day`: today's date and today's number.
 - `count.days`: one line per past day, date and number, appended when the date rolls over. this is what `yap stats --graph` draws.
-- `control`: a named pipe. live volume, pitch and quiet changes go in while the player runs. the player reads bytes from it and interprets them, it never executes anything from it. yap creates it mode 600 when it is not there, and the unit's umask does the same for anything else it writes. a `control` file that already exists is used as it is, yap never re-checks or fixes its mode, so read the 600 as a promise about the file yap makes, not about one you or an older install left behind.
-- pack folders: the wavs and `pack.json` for what you recorded or installed. the 224 shipped sound packs are symlinks into `/usr/share/yap/voices`, and so is the `mouse` folder that holds the click clips.
+- `control`: a named pipe. live volume and pitch changes go in while the player runs. the player reads bytes from it and interprets them, it never executes anything from it. yap creates it mode 600 when it is not there, and the unit's umask does the same for anything else it writes. a `control` file that already exists is used as it is, yap never re-checks or fixes its mode, so read the 600 as a promise about the file yap makes, not about one you or an older install left behind.
+- pack folders: the wavs and `pack.json` for what you recorded or installed. on an arch package install the 224 shipped packs and the `mouse` folder link to `/usr/share/yap/voices`. source installs copy the folders.
 
-that is the whole list of what it records. a source build also keeps the engine binary `typing` in that folder, and `yap update <dir>` adds `typing.c` next to it. that is code, not a record of you. no log file, no record of what you typed, no cache of it, with one exception you switch on yourself: `yap bench` writes per keystroke timing lines to a 600 temp file in `$TMPDIR` and deletes it when it prints the numbers. `yap stats` also keeps the best and last wpm it measured in `settings.json`, which is a number about how fast you type, so it travels with an export. one generated file shows up if you use per app sounds, `focus.js`, the kwin script yap writes with your app rules in it. it holds app ids, not titles.
+a source install also keeps the engine binary `typing` and its source `typing.c` in that folder. that is code, not a record of you. no log file, no record of what you typed, no cache of it, with one exception you switch on yourself: `yap bench` writes per keystroke timing lines to a 600 temp file in `$TMPDIR` and deletes it when it prints the numbers. `yap stats` also keeps the best and last wpm it measured in `settings.json`, which is a number about how fast you type, so it travels with an export. one generated file shows up if you use per app sounds, `focus.js`, the kwin script yap writes with your app rules in it. it holds app ids, not titles.
 
-none of it is encrypted. `settings.json` is written through a temp file that is chmodded 600 before it is renamed into place, and the unit's umask 077 covers `count`, `count.day` and `count.days` when the service writes them. a hand run of `yap --play` gets your own umask instead. it is not secret, it just does not say anything about you.
+`yap export` writes settings, the selected voice, and custom pack manifests and wavs to a zip. it refuses to overwrite an existing file. check the contents before sharing, especially app ids, device ids and recordings.
+
+none of it is encrypted. `settings.json` is written through a private temp file with mode 600 before it is renamed into place, and the unit's umask 077 covers `count`, `count.day` and `count.days` when the service writes them. a hand run of `yap --play` gets your own umask instead.
 
 ## what leaves the machine
 
@@ -38,12 +41,13 @@ nothing, unless you ask.
 
 the player has no network code at all. no telemetry, no update check, no dns, no crash report. the unit it runs in cannot open an internet socket even if that changed (see below).
 
-the cli uses the network twice, both opt in, both only for packs:
+the cli uses the network only on request.
 
+- `yap update --check` and the picker update button ask github for the latest release. `yap update --latest` on a source install asks before downloading code. it compares the archive to the sha256 digest from github before building. this trusts the github release and its publisher.
 - `yap pack install <url>` fetches one http or https link. it refuses a link that does not end in `.yap`, `.zip`, `.tar`, `.tgz` or `.gz`, stops at 16 mb, unpacks into a temp folder, and validates before anything lands in your packs folder.
-- `yap pack submit <name>` clones the registry, forks it with `gh`, pushes a branch and opens a pull request. it prints the title and the body, asks `[enter] open the pr [e] edit [n] cancel`, and only touches the network after you press enter. `--dry-run` prints the same and stops before `git` or `gh` run.
+- `yap pack submit <name>` clones the registry, forks it with `gh`, pushes a branch and opens a pull request. it prints the title and the body, asks `[enter] open the pr [e] edit [n] cancel`, and only touches the network after you press enter. `--dry-run` stops before contacting github. it can read your local git author name.
 
-everything else is local: `yap record` uses your mic and ffmpeg, `yap quiet` talks to `pactl` over its unix socket, `yap layout` asks kwin or `setxkbmap`, `yap update` compiles `typing.c` on your machine, `yap import` hands your files to ffmpeg. none of that is a network call.
+everything else is local: `yap record` uses your mic through `pw-record` or `parecord`, `yap quiet` talks to `pactl` over its unix socket, `yap layout` reads kde layout settings or queries `setxkbmap`, `yap update` compiles `typing.c` on your machine, `yap import` hands your files to ffmpeg. none of that is a network call.
 
 ## the sandbox
 
@@ -54,7 +58,7 @@ the player runs from `systemd/typing-sounds.service`. this is the `[Service]` bl
 ExecStart=%h/.local/bin/yap --play
 Environment=YAP_HOME=%h/.local/share/typing-sounds
 Restart=on-failure
-RestartSec=1
+RestartSec=3
 NoNewPrivileges=yes
 PrivateTmp=yes
 PrivateNetwork=yes
@@ -82,12 +86,12 @@ UMask=0077
 
 what each line buys:
 
-- `ExecStart`: the only thing that starts. the AUR package ships the same file with this rewritten to `/usr/bin/yap`.
+- `ExecStart`: the only thing that starts. the arch package ships the same file with this rewritten to `/usr/bin/yap`.
 - `Environment`: the state folder, and the one folder the service may write.
-- `Restart`, `RestartSec`: supervision, not security. it comes back a second after it dies.
+- `Restart`, `RestartSec`: supervision, not security. it waits three seconds before retrying so a pipewire outage can outlast the default start limit.
 - `NoNewPrivileges`: the process can never gain privileges from a setuid file or a file capability. one way only.
 - `PrivateTmp`: its own `/tmp` and `/var/tmp`, so its temp files are not yours and yours are not its.
-- `PrivateNetwork`: its own network namespace, a loopback that is down. no lan, no dns, no route.
+- `PrivateNetwork`: its own network namespace with only a loopback interface.
 - `PrivateDevices=no`: deliberately off. it would replace `/dev` with a stub without `/dev/input`, and reading keyboards is the whole job.
 - `ProtectSystem=strict`: the entire filesystem read only, except the paths reopened below.
 - `ProtectHome=read-only`: your home is readable, not writable, again except the one path below.
@@ -147,7 +151,7 @@ the last line is the number, `2.9 OK` on 0.5.0 with the hardening above. if your
 systemctl --user show typing-sounds -p PrivateNetwork -p RestrictAddressFamilies
 ```
 
-it must print exactly these two lines:
+look for both settings in the output.
 
 ```
 PrivateNetwork=yes
@@ -178,8 +182,8 @@ in scope, and what i want a report about:
 
 - the engine, `typing.c`: device handling, event parsing, the mixing loop, the count files.
 - the cli, `yap`: settings, the control fifo, app and key bindings, recording, import, export, update, the kwin script it writes.
-- the pack loader: unpacking zip and tar, validation, install, export. it rejects absolute paths, `..`, symlinks and hard links in archives, caps files at 512 and bytes at 16 mb, and checks every wav is 22050 hz mono 16 bit and 5 to 2000 ms.
-- the qt app in `ui/`: it runs `yap` through `QProcess`, parses the json yap prints and does nothing else. no network, no clipboard, no audio decoding of its own.
+- the pack loader: unpacking zip and tar, validation, install, export. it rejects absolute paths, `..`, symlinks and hard links in archives, caps files at 512 and bytes at 16 mb, and checks every wav is 22050 hz mono 16 bit and 110 to 16384 frames.
+- the qt app in `ui/` runs `yap` through `QProcess`. clicking check for updates invokes `yap update --check`, which contacts github.
 - the plasmoid in `plasmoid/`: it runs `yap --json packs`, `yap --json status`, `yap preview`, `yap <name>`, `yap volume` and `yap ui`, and only accepts pack names matching `[a-z0-9][a-z0-9-]{0,59}`.
 
 out of scope, and i will say so politely:
@@ -187,7 +191,7 @@ out of scope, and i will say so politely:
 - your kernel, evdev and udev. if your own rules hand every user read access to every input node, that is your rules, not yap. same for `input` group membership and the optional uaccess rule. that rule ships as `/usr/share/yap/60-yap-typing.rules` and nothing loads it on install: `yap setup` copies it into `/etc/udev/rules.d/` and reloads udev for you when you ask it to, or you do the same two commands by hand.
 - third party packs. yap checks the shape of a pack, not the intent of whoever made it. a pack cannot run anything, it is wavs and a json file, but it is still a file your audio stack parses and a name you chose to trust.
 - ffmpeg, pipewire, wireplumber, pactl, kwin and gh. they do their own thing.
-- the AUR build, the packaging and your distro. the sha256 in the PKGBUILD is the release tarball.
+- the arch build, the packaging and your distro. the sha256 in the PKGBUILD is the release tarball.
 - your account, root access, and anything already running as you.
 
 ## reporting
@@ -202,7 +206,7 @@ include:
 
 - the output of `yap --version`.
 - what you got and how you got it. a test case, a pack, a unit file, whatever reproduces it.
-- which yap you run, the AUR package or a source build, and what your systemd version is.
+- which yap you run, the arch package or a source build, and what your systemd version is.
 - `systemctl --user cat typing-sounds` so i can see your real unit and any drop-ins.
 - `yap doctor --json` if the bug is about it not making noise.
 - what you think the impact is, and whether you want credit.
@@ -216,6 +220,6 @@ anything that is not a security bug goes in the normal issue tracker or discussi
 - the `[Service]` block above is byte for byte from `systemd/typing-sounds.service` in this tree, checked with `diff`.
 - `2.9 OK` is from `systemd-analyze security --offline=yes --user systemd/typing-sounds.service` on systemd 262.2, run against the file, not against a session.
 - `9.2 UNSAFE` is the same offline command on a copy with the hardening lines removed.
-- the file facts are from the source: no `socket()` in `typing.c`, `O_RDONLY` on every device open, no clipboard or network call in `ui/` or `plasmoid/`, `urllib` only in `pack install`, and `git` and `gh` reaching the network only in `pack submit`, after the prompt. `git config user.name` is read locally for the author name.
+- the file facts are from the source: no `socket()` in `typing.c`, `O_RDONLY` on every device open, no direct network calls in `ui/` or `plasmoid/`, `urllib` in `pack install` and explicit github updates, and `git` and `gh` reaching the network only in `pack submit`, after the prompt. `git config user.name` is read locally for the author name.
 - i did not run `systemd-analyze security --user typing-sounds`, `systemctl --user show` or `strace` while writing this. those three are yours to run against your own session, and proof 1 can be replaced by the offline line if you do not want to touch the running unit at all.
 - the `8.6 EXPOSED` number is from the run before the hardening. it is not reproducible from this tree, i can only show you the shape of it with the 9.2 experiment.

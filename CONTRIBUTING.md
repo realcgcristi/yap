@@ -1,40 +1,38 @@
 # contributing
 
-two code files and a folder of wavs. if you can read c or python you can work here. keep it small and keep it quiet, that is the design.
+the engine is c and the cli is python. if you can read c or python you can work here. keep it small and keep it quiet, that is the design.
 
 ## build from source
 
 arch and friends:
 
 ```
-sudo pacman -S base-devel pipewire libsndfile python libxkbcommon qt6-base
+sudo pacman -S --needed base-devel pipewire libsndfile python libxkbcommon qt6-base ffmpeg linux-api-headers
 ```
 
-then build the engine, put the cli on your path, and give it the files it looks for:
+for a source install, start from the repo root. skip these install steps if you already use the arch package, since a local engine and user unit take priority.
 
 ```
 cc -O2 typing.c -o typing $(pkg-config --cflags --libs libpipewire-0.3 sndfile) -lm
 install -Dm755 yap ~/.local/bin/yap
+export PATH="$HOME/.local/bin:$PATH"
 install -d ~/.local/share/typing-sounds
-cp typing ~/.local/share/typing-sounds/typing
+install -m755 typing ~/.local/share/typing-sounds/
+install -m644 typing.c ~/.local/share/typing-sounds/
 cp -r voices/* ~/.local/share/typing-sounds/
+install -Dm644 systemd/typing-sounds.service ~/.config/systemd/user/typing-sounds.service
+systemctl --user daemon-reload
+./yap setup
+systemctl --user enable --now typing-sounds
 ```
 
-the engine reads `/dev/input` directly, so your user needs the input group:
-
-```
-sudo usermod -aG input $USER
-```
-
-log out and back in after that. or install the udev rule from the package, `sudo cp /usr/share/yap/60-yap-typing.rules /etc/udev/rules.d/`.
-
-the service: drop `systemd/typing-sounds.service` into `~/.config/systemd/user/`, then `systemctl --user daemon-reload && systemctl --user enable --now typing-sounds`.
+the engine reads `/dev/input` directly. `./yap setup` checks keyboard access and can use sudo to install the udev rule from the checkout.
 
 the unit is sandboxed: no capabilities, no network, a read only home, and only the data folder writable. `SECURITY.md` has the threat model and the commands to check it yourself, so read that before you loosen a line.
 
-the engine opens every readable keyboard and rescans every 5 seconds, or every 3 while one is missing, so an unplug does not kill it and a replug comes back on its own. `yap device <n> <pack>` gives one board its own pack, by id like `0001:0001` or `0001:0001:SERIAL`.
+the engine opens up to 16 readable keyboards and rescans every 3 to 5 seconds, so an unplug does not kill it and a replug comes back on its own. `yap device <n> <pack>` gives one board its own pack, by id like `0001:0001` or `0001:0001:SERIAL`.
 
-volume, pitch and quiet reach the running engine over the fifo at `$YAP_HOME/control`, so they land without a restart and without a gap in sound. a setting with no frame there still restarts the service, so keep those rare.
+master volume and pitch reach the running engine over the fifo at `$YAP_HOME/control`. toggling quiet mode restarts the player. a setting with no frame there still restarts the service, so keep those rare.
 
 `yap --version` should answer and `yap doctor` should print ok on every line once that is done.
 
@@ -70,7 +68,7 @@ the cli is one python file and `yap help` is the short version. these are the on
 
 - `yap --version` prints `yap 0.5.0`, and `tools/version.py` fails ci when the cli, the PKGBUILD, the .SRCINFO or the plasmoid metadata disagree
 - `yap doctor --json` is `yap doctor` as one object, with `ok`, `missing` and a detail and a fix per check, and it exits 1 when a check fails
-- `yap device` lists the boards, `yap device <n> <pack>` gives that one board its own pack, `yap device <n> <pack>` binds a pack to one board by id, `0001:0001` or `0001:0001:SERIAL`
+- `yap device` lists the boards, `yap device <n> <pack>` binds a pack to one board by id, `0001:0001` or `0001:0001:SERIAL`
 - `yap layout [code [variant]]` prints the layout it is using, or pins one
 - `yap mouse on|off` and `yap mouse device <path>` for the click pack
 - `yap stats --graph` draws a bar per day for the last three weeks, `yap stats --json` is the same numbers as an object
@@ -108,12 +106,12 @@ a pack is a folder in `voices/<name>/`, a `pack.json` and the wavs next to it. n
 - clips sit in the pack folder, no subfolders and no symlinks
 - one sound per key press. no music, no loops, no jokes longer than the key press
 - trim the silence off the front, the sound has to land right after the key
-- keep clips short, a long thock delays the next one
-- lowercase and dashes for the folder name, `gat-oil-brass` not `Gat Oil Brass`
+- keep clips between 110 and 16384 frames so the whole sound fits in the player
+- lowercase letters, digits and dashes for the folder name, `gat-oil-brass` not `Gat Oil Brass`
 - keep the pack at 120 seconds of audio or less in total, that is the cap the checker enforces
 - if the board is not yours, say whose it is and that they are fine with it
 
-`animalese` is the exception. it uses `a.wav`, `b.wav` and sets `"keyed": true`. do not start a pack like that without a reason.
+keyed packs take 26 or 29 clips. `animalese` uses the 26-letter naming option, `a.wav` to `z.wav`, with `"keyed": true`.
 
 `voices/mouse` is the mouse click pack. it ships off by default: `yap mouse on` turns it on, `yap mouse off` puts it back, `yap mouse device <path>` picks the mouse.
 

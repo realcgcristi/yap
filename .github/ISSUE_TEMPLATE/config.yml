@@ -3,6 +3,3 @@ contact_links:
   - name: discussions
     url: https://github.com/realcgcristi/yap/discussions
     about: questions, your setup, pack ideas, anything that is not a bug
-  - name: aur page
-    url: https://aur.archlinux.org/packages/yap-typing
-    about: install and packaging problems on arch, cachyos, endeavour, manjaro

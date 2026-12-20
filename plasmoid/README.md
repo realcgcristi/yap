@@ -10,9 +10,11 @@ a plasma 6 widget for yap. it shows the current pack, plays a short preview when
 - full view: the pack list with preview and use, plus a volume slider
 - settings: turn the wheel shortcut off, hide the volume slider
 
-it reads `yap --json packs` and `yap --json status`, then runs `yap preview <name>`, `yap <name>`, `yap volume <n>` and `yap ui`. no dbus service is involved and the widget runs nothing in the background. volume goes over the fifo at `$YAP_HOME/control`, so a slider drag does not restart the service.
+it reads `yap --json packs` and `yap --json status`, then runs `yap preview <name>`, `yap <name>`, `yap volume <n>` and `yap ui`. the widget refreshes the pack list, status and picker availability at startup and every 30 seconds. volume changes wait 200 ms after a slider move and use the fifo at `$YAP_HOME/control` when available.
 
 ## install
+
+the arch qt package already includes the widget. for a source install run this from the repo root.
 
 ```
 kpackagetool6 --type Plasma/Applet --install plasmoid/
@@ -45,12 +47,12 @@ or copy the folder to `~/.local/share/plasma/plasmoids/org.yap.quick/` by hand.
 
 - plasma 6.0 or newer
 - `yap` in `PATH`
-- `plasma5support`, which ships with plasma and provides the executable data source
+- `plasma5support` for the executable data source
 - `yap-ui` in `PATH` or `~/.local/bin` for the open yap ui action, which stays hidden without it
 
 ## safety
 
-pack names come from `yap --json packs` and are only used after they match `[a-z0-9][a-z0-9-]{0,59}`. nothing else is passed into a command, and there is no dbus api to talk to, everything goes through the yap cli.
+pack names come from `yap --json packs` and are only used after they match `[a-z0-9][a-z0-9-]{0,59}`. the volume command accepts integers from 0 to 100. playback and settings go through the yap cli.
 
 ## settings
 

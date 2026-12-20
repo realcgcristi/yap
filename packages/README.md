@@ -23,7 +23,7 @@ the manifest is required and it has to be the full one: name, title, author, lic
 
 ## naming
 
-the folder name is the pack id: lowercase letters, digits and hyphens, 1 to 60 characters, no spaces, capitals or underscores. it has to be the slug of the title, because `yap pack install` takes the install name from the title: `Example Clicks` installs as `example-clicks`. keep away from names that are `yap` commands (`test`, `list`, `volume` and the rest) and names that already ship with yap.
+the folder name must match `name` in `pack.json`. use 1 to 60 lowercase letters, digits and hyphens, starting with a letter or digit. `yap pack install` uses that name. only packs without a declared name use the title, so `Example Clicks` becomes `example-clicks`. avoid commands, aliases, names starting with `mx-` or `cherry-mx-`, and names that already ship with yap.
 
 ## review
 

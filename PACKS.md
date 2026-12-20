@@ -1,8 +1,8 @@
 # packs
 
-a pack is a folder with a `pack.json` and a handful of wav clips, one clip per key press. the engine mixes them itself, so the sound lands a few milliseconds after the key.
+a pack is a folder with a `pack.json` and a handful of wav clips, one clip per key press. the engine mixes them in one pipewire stream.
 
-you can share a pack as a folder in this repo under `packages/<name>/`, or as a `.yap` file from `yap pack export` that someone installs with `yap pack install`. a zip or tar.gz works too.
+you can share a pack as a folder in this repo under `packages/<name>/`, or as a `.yap` file from `yap pack export <name>` that someone installs with `yap pack install`. a zip or tar.gz works too.
 
 ## the folder
 
@@ -25,12 +25,13 @@ my-board/
 
 - mono, 16 bit pcm, 22050 hz. plain wav, no float, no extensible, no 24 bit
 - at least 110 frames (5 ms) and at most 16384 frames (744 ms), which is what the engine keeps in memory per clip. these are keypress sounds, 60 to 300 ms is the sweet spot
-- not silent. a clip whose peak stays under 263 of 32767 is rejected, so normalise before you ship it
+- not silent. a clip with an absolute peak below 263 or at least 32767 is rejected, so normalise before you ship it
 - `yap import <folder>` already writes clips this way: mono 22050 s16, trimmed, faded, normalised to about 20000 peak
 
 converting a folder of takes with ffmpeg:
 
 ```
+mkdir -p my-board
 i=0
 for take in takes/*.wav; do
   ffmpeg -nostdin -v error -i "$take" -ac 1 -ar 22050 -c:a pcm_s16le -t 0.4 "my-board/$i.wav"
@@ -65,11 +66,11 @@ done
 
 the first six are required, and `packcheck.py --strict` says so. nothing else is allowed in the file. no `source`, no `comments`, the checker rejects unknown fields.
 
-`name` also can't be a `yap` command (`test`, `list`, `import`, `volume`, ...) and can't clash with a shipped pack, otherwise `yap <name>` picks the command or the wrong pack.
+`name` also can't be a `yap` command or alias, start with `mx-` or `cherry-mx-`, or clash with an installed or shipped pack.
 
 ### gain
 
-`gain` is a multiplier on top of the engine level, the pack volume and the master volume. 1 means "leave it alone", 0.5 is half as loud, 2 is twice as loud.
+`gain` is a multiplier on top of the engine level, the pack volume and the master volume. 1 means "leave it alone", 0.5 halves the signal amplitude, 2 doubles it.
 
 yap matches every pack to the same loudness when it loads it, 12 db either way and under a peak ceiling, so you do not have to normalise before you ship. use `gain` for taste. `tools/packcheck.py` prints the rms and peak of the pack, which is the number to look at when you decide.
 
@@ -90,7 +91,7 @@ that is how the animalese and the 29 clip board packs work. the engine rejects a
 ## limits
 
 - 1 to 256 clips
-- clip: mono, 16 bit, 22050 hz, 110 to 16384 frames (5 ms to 744 ms), peak at least 263
+- clip: mono, 16 bit, 22050 hz, 110 to 16384 frames (5 ms to 744 ms), absolute peak 263 to 32766
 - pack: up to 120 seconds of audio in total
 - archive: 16 mb and 512 members at most for `tools/packcheck.py` and `yap pack install`
 
@@ -100,7 +101,7 @@ a zip or tar.gz holds either the pack folder (`my-board/0.wav`) or the files at 
 
 that means `zip -r my-board.zip my-board` and `zip -j my-board.zip my-board/*` both work.
 
-`yap pack export <name>` writes the same shape with a `.yap` suffix: `pack.json` and the wavs at the top. the manifest in it carries `name`, `title`, `author`, `license`, `version`, `description` and `gain`, so the file is the whole pack and `yap pack install` takes it as is.
+`yap pack export <name>` writes the same shape with a `.yap` suffix: `pack.json` and the wavs at the top. the manifest carries the pack metadata. install it on a machine where that name is available.
 
 ## licensing
 
@@ -111,7 +112,7 @@ only audio you have the right to redistribute.
 - it came from someone else's free sample pack: follow that license, and say where the samples came from in `description` or `author`
 - you are reusing another contributor's pack: keep their `license` and their `author`
 
-`license` is the license of the clips in that pack, not of the repo. the code around it is MIT, and so are the shipped packs under `voices/`. what you add under `packages/` says what its own audio needs.
+the code is MIT. audio has its own terms. some shipped clips come from other projects and their license labels are under review. `yap import` and `yap record` write MIT by default. verify the original terms, author and attribution before sharing. the checker validates the license id only.
 
 use one spdx id, exactly as written:
 
@@ -129,11 +130,11 @@ that list is short on purpose. if your license is missing, open an issue and say
 
 ## where packs live
 
-installed packs live in `~/.local/share/typing-sounds/<name>`, one folder per pack. the shipped ones get symlinked there on first run.
+installed packs live in `~/.local/share/typing-sounds/<name>`, one folder per pack. an arch package install links shipped packs there on first run. the source instructions copy them there.
 
-a pack only shows up in `yap list` after `yap pack install <folder>`, which copies it in, checks it, writes its manifest and adds it to your list. dropping a folder in by hand is not enough, the cli never scans that directory on its own.
+use `yap pack install <folder>` for a new pack. it validates the files, copies them in, writes a manifest and adds the pack to your list. dropping a folder in by hand does not register it.
 
-`yap export` writes a settings archive, not a pack, so `packcheck` rejects it. a pack goes out with `yap pack export <name>`, which writes `<name>.yap`.
+`yap export` saves settings, the selected voice and custom pack manifests and wavs in one zip. it refuses to overwrite an existing file. this backup cannot be installed as one pack. a pack goes out with `yap pack export <name>`, which writes `<name>.yap`.
 
 ## the pull request
 
@@ -175,12 +176,12 @@ sharing outside the repo is the same idea: `yap pack export my-board`, then `pyt
 
 ## what the checker rejects
 
-- a manifest that is missing, not json, not an object, or has unknown fields
+- a missing manifest in strict mode, invalid json, a non-object manifest or unknown fields
 - a name that is not lowercase letters, digits and hyphens, or is longer than 60 characters. matching the folder name is checked for the shipped packs and by review for the registry
 - a license that is not one of the ids above, a version that is not semver, a gain outside 0.1 to 2.0
 - no clips, more than 256 clips, gaps in the numbering, mixed names, extra files, subfolders, symlinks
-- a clip that is stereo, 8 or 24 bit, not 22050 hz, under 110 frames, over 16384 frames, truncated or silent
+- a clip that is stereo, 8 or 24 bit, not 22050 hz, under 110 frames, over 16384 frames, truncated, silent or hitting full scale
 - a pack over 120 seconds of audio
 - archives with absolute paths, `..` traversal, symlinks, hard links, more than 512 members or over 16 MB
 
-it prints one problem per line, then a summary with the clip count, size, rms and peak, and exits 0 only when the pack is clean. `--json` gives the same problems as a list. `--strict` adds the required manifest fields and is the gate for `packages/`. ci runs `python3 tools/packcheck.py voices/*` and `python3 tools/packcheck.py --strict packages/*/` on every pr.
+it prints one problem per line, then a summary with the clip count, size, rms and peak, and exits 0 only when the pack is clean. `--json` gives a list of reports with a `problems` array for each path. `--strict` adds the required manifest fields and is the gate for `packages/`. ci runs `python3 tools/packcheck.py voices/*` and `python3 tools/packcheck.py --strict packages/*/` on every pr.
