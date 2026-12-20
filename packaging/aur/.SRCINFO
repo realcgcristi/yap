@@ -17,7 +17,7 @@ pkgbase = yap-typing
 	optdepends = linux-api-headers: yap bind and key names
 	optdepends = qt6-wayland: yap-ui on a wayland session
 	source = yap-0.5.0.tar.gz::https://github.com/realcgcristi/yap/releases/download/v0.5.0/yap-0.5.0.tar.gz
-	sha256sums = 0593f953ceb028e8196bbd60ea8d0d5d24c6943f4ead2823d2190a75cd777439
+	sha256sums = 969963cbab3b71d9cb6c78cd865dafdb6b082d8733d6b92c1a0700c6748fa71f
 
 pkgname = yap-typing
 	install = yap-typing.install
